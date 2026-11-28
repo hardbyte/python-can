@@ -19,6 +19,8 @@ CAN_MSG_EXT = 0x80000000
 CAN_ERR_FLAG = 0x20000000
 CAN_ERR_BUSERROR = 0x00000080
 CAN_ERR_DLC = 8
+# separates an 8-byte Classical CAN frame from its raw DLC (9 to 15)
+CC_DLC_DELIM = "_"
 
 CANFD_BRS = 0x01
 CANFD_ESI = 0x02
@@ -86,15 +88,20 @@ class CanutilsLogReader(TextIOMessageReader):
             if data and data[0].lower() == "r":
                 is_remote_frame = True
 
-                if len(data) > 1:
-                    dlc = int(data[1:])
-                else:
-                    dlc = 0
+                length = data[1:]
+                if not is_fd and CC_DLC_DELIM in length:
+                    # like can-utils: an optional length digit 0 to 8, then the raw DLC
+                    digit = length[:1]
+                    length = digit if digit in "012345678" else ""
+                dlc = int(length) if length else 0
 
                 data_bin = None
             else:
                 is_remote_frame = False
 
+                # the raw DLC is only valid right after 8 data bytes; dlc stays 8
+                if not is_fd and data[16:17] == CC_DLC_DELIM:
+                    data = data[:16]
                 dlc = len(data) // 2
                 data_bin = bytearray()
                 for i in range(0, len(data), 2):

@@ -1348,6 +1348,69 @@ class TestCanutilsFileFormat(ReaderWriterTest):
             read_back,
         )
 
+    def test_read_raw_dlc(self):
+        # candump -L writes a Classical CAN DLC of 9 to 15 after an 8-byte
+        # payload as "_<dlc>"; the frame still carries 8 bytes, so dlc is 8
+        with open(self.test_file_name, "w", encoding="ascii") as file:
+            file.write("(1.000000) can0 123#1122334455667788_C R\n")
+            file.write("(2.000000) can0 123#R8_F R\n")
+            # can-utils reads a one-digit remote length of 0 to 8 before the delimiter
+            file.write("(3.000000) can0 123#R08_C R\n")
+            file.write("(4.000000) can0 123#R9_C R\n")
+
+        with can.CanutilsLogReader(self.test_file_name) as reader:
+            messages = list(reader)
+
+        expected = [
+            can.Message(
+                timestamp=1.0,
+                arbitration_id=0x123,
+                is_extended_id=False,
+                dlc=8,
+                data=bytes.fromhex("1122334455667788"),
+                channel="can0",
+            ),
+            can.Message(
+                timestamp=2.0,
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_remote_frame=True,
+                dlc=8,
+                channel="can0",
+            ),
+            can.Message(
+                timestamp=3.0,
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_remote_frame=True,
+                dlc=0,
+                channel="can0",
+            ),
+            can.Message(
+                timestamp=4.0,
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_remote_frame=True,
+                dlc=0,
+                channel="can0",
+            ),
+        ]
+        self.assertEqual(len(messages), len(expected))
+        for actual, wanted in zip(messages, expected):
+            self.assertTrue(wanted.equals(actual), f"{actual!r} != {wanted!r}")
+
+    @parameterized.expand(
+        [("123#1122_C",), ("123##0R8_C",), ("123##01122334455667788_C",)]
+    )
+    def test_read_raw_dlc_invalid(self, frame):
+        # can-utils accepts the suffix only after 8 bytes of a Classical CAN frame
+        with open(self.test_file_name, "w", encoding="ascii") as file:
+            file.write(f"(1.000000) can0 {frame} R\n")
+
+        with can.CanutilsLogReader(self.test_file_name) as reader:
+            with self.assertRaises(ValueError):
+                list(reader)
+
 
 class TestCsvFileFormat(ReaderWriterTest):
     """Tests can.CSVWriter and can.CSVReader"""

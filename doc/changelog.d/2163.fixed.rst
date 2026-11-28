@@ -1,0 +1,3 @@
+Fixed ``CanutilsLogReader`` stopping with a ``ValueError`` on candump log lines that carry a
+Classical CAN raw DLC (``123#1122334455667788_C``, ``123#R8_F``) and reading ``R8_0`` to
+``R8_9`` as DLC 80 to 89. Such frames are now read with ``dlc=8``.
