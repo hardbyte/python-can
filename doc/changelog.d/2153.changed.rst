@@ -1,2 +1,3 @@
-Update PCAN timestamp determination for Linux and Windows and fall back to
-the ``uptime`` package where necessary (if ``uptime`` is available).
+PCAN on Windows now derives the boot time from ``GetTickCount64`` instead of
+``uptime``, and the ``pcan`` extra no longer installs ``uptime`` on Linux and
+Windows.

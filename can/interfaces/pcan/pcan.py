@@ -94,13 +94,8 @@ elif IS_WINDOWS:
     # Python >= 3.11, which runs only on Windows 8.1 or newer
     get_tick_count = ctypes.windll.kernel32.GetTickCount64
     get_tick_count.restype = ctypes.c_ulonglong
-    try:
-        tick_count = get_tick_count()
-    except OSError:
-        log.warning("Call to 'GetTickCount64' failed")
-        boottimeEpoch = 0
-    else:
-        boottimeEpoch = time.time() - tick_count / 1000
+    tick_count = get_tick_count()
+    boottimeEpoch = time.time() - tick_count / 1000
 else:
     try:
         # use the "uptime" library if available
