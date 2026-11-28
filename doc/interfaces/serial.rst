@@ -11,10 +11,6 @@ used via ``loop://`` URL.
 The interface is a simple implementation that has been used for
 recording CAN traces.
 
-.. note::
-    The properties **extended_id**, **is_remote_frame** and **is_error_frame**
-    from the class:`~can.Message` are not in use. This interface will not
-    send or receive flags for this properties.
 
 Bus
 ---
@@ -33,6 +29,8 @@ arbitration ID will be interpreted as 4 byte unsigned integers. The DLC is
 also an unsigned integer with a length of 1 byte. Extended (29-bit)
 identifiers are encoded by adding 0x80000000 to the ID. For example, a
 29-bit CAN ID of 0x123 is encoded with an arbitration ID of 0x80000123.
+Remote frames set bit 30 (0x40000000) of the arbitration ID. They have no
+payload; their DLC holds the requested data length.
 
 Serial frame format
 ^^^^^^^^^^^^^^^^^^^
@@ -45,8 +43,21 @@ Serial frame format
 +-------------------+----------------+-----------------------------------------------+-------------------------------+-------------------------+---------+--------------+
 | **Byte order**    | \-             | Little-Endian                                 | Little-Endian                 | Little-Endian           | \-      | \-           |
 +-------------------+----------------+-----------------------------------------------+-------------------------------+-------------------------+---------+--------------+
-| **Description**   | Must be 0xAA   | Usually s, ms or µs since start of the device | Length in byte of the payload | \-                      | \-      | Must be 0xBB |
+| **Description**   | Must be 0xAA   | Usually s, ms or µs since start of the device | Payload length; requested     | \-                      | \-      | Must be 0xBB |
+|                   |                |                                               | data length for remote frames |                         |         |              |
 +-------------------+----------------+-----------------------------------------------+-------------------------------+-------------------------+---------+--------------+
+
+Arbitration ID format
+^^^^^^^^^^^^^^^^^^^^^
++-------------------+----------------+----------------+----------------+-------------------------------+
+|     Data Bits     |     Bit 31     |     Bit 30     |     Bit 29     |           Bits 28:0           |
++===================+================+================+================+===============================+
+|    Description    |   Extended ID  |  Remote Frame  |   Error Frame  |           Message ID          |
++-------------------+----------------+----------------+----------------+-------------------------------+
+|       Mask        |   0x80000000   |   0x40000000   |   0x20000000   |  0x1FFFFFFF for Extended ID   |
+|                   |                |                |                |       0x7FF for Standard ID   |
++-------------------+----------------+----------------+----------------+-------------------------------+
+
 
 Examples of serial frames
 ^^^^^^^^^^^^^^^^^^^^^^^^^
