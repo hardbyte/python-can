@@ -98,6 +98,36 @@ class TestCliUtils(unittest.TestCase):
         self.assertEqual(parsed_args.bus_kwargs["serial"], 1234)
 
     @patch("can.Bus")
+    def test_listen_only_argument(self, mock_bus):
+        """
+        Test Scope:
+            The --listen-only and --no-listen-only arguments, with and without
+            prefix.
+        Preconditions:
+            A mocked can.Bus and a parser with listen_only_arg=True.
+        Events:
+            Parse --listen-only, --test-listen-only, --no-listen-only and
+            --no-test-listen-only and create a bus from each namespace.
+        Evaluate:
+            The buses are created with listen_only=True for the positive and
+            listen_only=False for the negative flags.
+        """
+        for prefix, flag, expected in (
+            (None, "--listen-only", True),
+            ("test", "--test-listen-only", True),
+            (None, "--no-listen-only", False),
+            ("test", "--no-test-listen-only", False),
+        ):
+            mock_bus.reset_mock()
+            parser = argparse.ArgumentParser()
+            add_bus_arguments(parser, listen_only_arg=True, prefix=prefix)
+
+            namespace = parser.parse_args([flag])
+            create_bus_from_namespace(namespace, prefix=prefix)
+
+            self.assertIs(mock_bus.call_args.kwargs["listen_only"], expected)
+
+    @patch("can.Bus")
     def test_create_bus_from_namespace(self, mock_bus):
         namespace = argparse.Namespace(
             test_channel="vcan0",

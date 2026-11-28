@@ -12,6 +12,18 @@ from can.interfaces import cantact
 
 class CantactTest(unittest.TestCase):
     def test_bus_creation(self):
+        """
+        Test Scope:
+            Creation of a CANtact bus with default arguments.
+        Preconditions:
+            A mocked CANtact device.
+        Events:
+            Create a bus without listen_only.
+        Evaluate:
+            The bus uses classic CAN, the bitrate is set, the channel is
+            enabled and started, and the monitor mode is left unchanged.
+        """
+        cantact.MockInterface.set_monitor.reset_mock()
         bus = can.Bus(channel=0, interface="cantact", _testing=True)
         self.assertIsInstance(bus, cantact.CantactBus)
         self.assertEqual(bus.protocol, can.CanProtocol.CAN_20)
@@ -19,10 +31,21 @@ class CantactTest(unittest.TestCase):
         cantact.MockInterface.set_bitrate.assert_called()
         cantact.MockInterface.set_bit_timing.assert_not_called()
         cantact.MockInterface.set_enabled.assert_called()
-        cantact.MockInterface.set_monitor.assert_called()
+        cantact.MockInterface.set_monitor.assert_not_called()
         cantact.MockInterface.start.assert_called()
 
     def test_bus_creation_bittiming(self):
+        """
+        Test Scope:
+            Creation of a CANtact bus with a custom bit timing.
+        Preconditions:
+            A mocked CANtact device.
+        Events:
+            Create a bus with a BitTiming instance.
+        Evaluate:
+            The bus uses classic CAN, the bit timing is set instead of the
+            bitrate, and the channel is enabled and started.
+        """
         cantact.MockInterface.set_bitrate.reset_mock()
 
         bt = can.BitTiming(f_clock=24_000_000, brp=3, tseg1=13, tseg2=2, sjw=1)
@@ -34,7 +57,6 @@ class CantactTest(unittest.TestCase):
         cantact.MockInterface.set_bitrate.assert_not_called()
         cantact.MockInterface.set_bit_timing.assert_called()
         cantact.MockInterface.set_enabled.assert_called()
-        cantact.MockInterface.set_monitor.assert_called()
         cantact.MockInterface.start.assert_called()
 
     def test_transmit(self):
@@ -56,6 +78,82 @@ class CantactTest(unittest.TestCase):
         frame = bus.recv(timeout=0.0)
         cantact.MockInterface.recv.assert_called()
         self.assertIsNone(frame)
+
+    def test_listen_only(self):
+        """
+        Test Scope:
+            Listen-only mode of the CANtact interface.
+        Preconditions:
+            A mocked CANtact device.
+        Events:
+            Create a listen-only bus and try to send a message.
+        Evaluate:
+            Monitor mode is switched on, send raises CanOperationError and no
+            frame is passed to the device.
+        """
+        cantact.MockInterface.send.reset_mock()
+        cantact.MockInterface.set_monitor.reset_mock()
+        bus = can.Bus(channel=0, interface="cantact", listen_only=True, _testing=True)
+
+        cantact.MockInterface.set_monitor.assert_called_with(0, True)
+        with self.assertRaises(can.CanOperationError):
+            bus.send(can.Message(arbitration_id=0x123))
+        cantact.MockInterface.send.assert_not_called()
+
+    def test_monitor_deprecated(self):
+        """
+        Test Scope:
+            The deprecated monitor argument of the CANtact interface.
+        Preconditions:
+            A mocked CANtact device.
+        Events:
+            Create a bus with monitor set to True as positional argument.
+        Evaluate:
+            A DeprecationWarning is emitted and monitor mode is switched on.
+        """
+        cantact.MockInterface.set_monitor.reset_mock()
+        with self.assertWarns(DeprecationWarning):
+            cantact.CantactBus(0, 500_000, 0.01, True, _testing=True)
+
+        cantact.MockInterface.set_monitor.assert_called_with(0, True)
+
+    def test_monitor_deprecation_points_at_caller(self):
+        """
+        Test Scope:
+            Source location of the DeprecationWarning for the deprecated
+            monitor argument.
+        Preconditions:
+            A mocked CANtact device.
+        Events:
+            Create a bus through can.Bus with monitor=True.
+        Evaluate:
+            The DeprecationWarning is attributed to this test file.
+        """
+        with self.assertWarns(DeprecationWarning) as warning:
+            can.Bus(channel=0, interface="cantact", monitor=True, _testing=True)
+
+        self.assertEqual(warning.filename, __file__)
+
+    def test_listen_only_contradicts_monitor(self):
+        """
+        Test Scope:
+            An explicit listen_only that contradicts the deprecated monitor
+            argument of the CANtact interface.
+        Preconditions:
+            A mocked CANtact device.
+        Events:
+            Create a bus through can.Bus with listen_only=False and monitor=True.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+            can.Bus(
+                channel=0,
+                interface="cantact",
+                listen_only=False,
+                monitor=True,
+                _testing=True,
+            )
 
     def test_shutdown(self):
         bus = can.Bus(channel=0, interface="cantact", _testing=True)

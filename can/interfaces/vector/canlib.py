@@ -24,6 +24,7 @@ from can import (
     BusABC,
     CanInitializationError,
     CanInterfaceNotImplementedError,
+    CanOperationError,
     CanProtocol,
     Message,
 )
@@ -95,7 +96,7 @@ class VectorBus(BusABC):
         sjw_dbr: int = 2,
         tseg1_dbr: int = 6,
         tseg2_dbr: int = 3,
-        listen_only: bool | None = False,
+        listen_only: bool | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -150,7 +151,17 @@ class VectorBus(BusABC):
         :param tseg2_dbr:
             Bus timing value tseg2 (data)
         :param listen_only:
-            if the bus should be set to listen only mode.
+            if the bus should be set to listen-only (silent) mode. In listen-only
+            mode, :meth:`send` raises :class:`~can.exceptions.CanOperationError`,
+            unless ``receive_own_messages`` is set: then a sent frame is
+            received back as the bus's own message and is not put on the bus.
+            If False, init access is requested and the channels are set to
+            normal mode, so other applications cannot change the channel
+            settings while the bus is open. If None (the default), the output
+            mode of the channels is left unchanged. A channel without init
+            access is accepted only if it already is in the requested mode;
+            otherwise :class:`~can.exceptions.CanInitializationError` is
+            raised, for ``listen_only=False`` as well.
 
         :raise ~can.exceptions.CanInterfaceNotImplementedError:
             If the current operating system is not supported or the driver could not be loaded.
@@ -199,7 +210,10 @@ class VectorBus(BusABC):
         self.index_to_channel: dict[int, int] = {}
         self._can_protocol = CanProtocol.CAN_FD if is_fd else CanProtocol.CAN_20
 
-        self._listen_only = listen_only
+        self._listen_only = bool(listen_only)
+        # with receive_own_messages, frames are still passed to the driver
+        # in listen-only mode, as before 4.7.0
+        self._send_blocked = self._listen_only and not receive_own_messages
 
         for channel in self.channels:
             if (
@@ -228,7 +242,7 @@ class VectorBus(BusABC):
 
         permission_mask = xlclass.XLaccess()
         # Set mask to request channel init permission if needed
-        if bitrate or fd or timing or self._listen_only:
+        if bitrate or fd or timing or listen_only is not None:
             permission_mask.value = self.mask
 
         interface_version = (
@@ -307,8 +321,8 @@ class VectorBus(BusABC):
             if assert_timing:
                 self._check_can_settings(channel_mask=self.mask, bitrate=bitrate)
 
-        if self._listen_only:
-            self._set_output_mode(channel_mask=self.mask, listen_only=True)
+        if listen_only is not None:
+            self._set_output_mode(channel_mask=self.mask, listen_only=self._listen_only)
 
         # Enable/disable TX receipts
         tx_receipts = 1 if receive_own_messages else 0
@@ -446,26 +460,28 @@ class VectorBus(BusABC):
         )
 
     def _set_output_mode(self, channel_mask: int, listen_only: bool) -> None:
+        mode = (
+            xldefine.XL_OutputMode.XL_OUTPUT_MODE_SILENT
+            if listen_only
+            else xldefine.XL_OutputMode.XL_OUTPUT_MODE_NORMAL
+        )
+        # without init access, accept only channels already in the requested mode
+        if no_init_access := channel_mask & ~self.permission_mask:
+            vcc_list = get_channel_configs()
+            for channel_index in _iterate_channel_index(no_init_access):
+                bus_params = self._read_bus_params(channel_index, vcc_list)
+                if bus_params.can.output_mode != mode:
+                    channel = self.index_to_channel[channel_index]
+                    raise CanInitializationError(
+                        f"Cannot set {mode.name} on channel {channel} without "
+                        f"init access, the channel is in "
+                        f"{bus_params.can.output_mode.name}"
+                    )
+
         # set parameters for channels with init access
-        channel_mask = channel_mask & self.permission_mask
-
-        if channel_mask:
-            if listen_only:
-                self.xldriver.xlCanSetChannelOutput(
-                    self.port_handle,
-                    channel_mask,
-                    xldefine.XL_OutputMode.XL_OUTPUT_MODE_SILENT,
-                )
-            else:
-                self.xldriver.xlCanSetChannelOutput(
-                    self.port_handle,
-                    channel_mask,
-                    xldefine.XL_OutputMode.XL_OUTPUT_MODE_NORMAL,
-                )
-
+        if channel_mask := channel_mask & self.permission_mask:
+            self.xldriver.xlCanSetChannelOutput(self.port_handle, channel_mask, mode)
             LOG.info("xlCanSetChannelOutput: listen_only=%u", listen_only)
-        else:
-            LOG.warning("No channels with init access to set listen only mode")
 
     def _set_bitrate(self, channel_mask: int, bitrate: int) -> None:
         # set parameters for channels with init access
@@ -836,6 +852,8 @@ class VectorBus(BusABC):
         """
 
     def send(self, msg: Message, timeout: float | None = None) -> None:
+        if self._send_blocked:
+            raise CanOperationError("Cannot send in listen-only mode")
         self._send_sequence([msg])
 
     def _send_sequence(self, msgs: Sequence[Message]) -> int:

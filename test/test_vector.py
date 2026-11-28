@@ -80,6 +80,17 @@ def mock_xldriver() -> None:
 
 
 def test_listen_only_mocked(mock_xldriver) -> None:
+    """
+    Test Scope:
+        Listen-only mode of the Vector interface.
+    Preconditions:
+        A mocked XL driver.
+    Events:
+        Create a listen-only bus and try to send a message.
+    Evaluate:
+        The channel output is set to silent mode, send raises
+        CanOperationError and no frame is passed to the driver.
+    """
     bus = can.Bus(channel=0, interface="vector", listen_only=True, _testing=True)
     assert isinstance(bus, canlib.VectorBus)
     assert bus.protocol == can.CanProtocol.CAN_20
@@ -90,9 +101,141 @@ def test_listen_only_mocked(mock_xldriver) -> None:
     )
     assert xlCanSetChannelOutput_args[2] == xldefine.XL_OutputMode.XL_OUTPUT_MODE_SILENT
 
+    msg = can.Message(arbitration_id=0x123, data=[1, 2, 3])
+    with pytest.raises(can.CanOperationError):
+        bus.send(msg)
+    can.interfaces.vector.canlib.xldriver.xlCanTransmit.assert_not_called()
+
+
+def test_listen_only_loopback_mocked(mock_xldriver) -> None:
+    """
+    Test Scope:
+        Listen-only mode of the Vector interface with receive_own_messages.
+    Preconditions:
+        A mocked XL driver.
+    Events:
+        Create a listen-only bus with receive_own_messages and send a message.
+    Evaluate:
+        The message is passed to the driver.
+    """
+    bus = can.Bus(
+        channel=0,
+        interface="vector",
+        listen_only=True,
+        receive_own_messages=True,
+        _testing=True,
+    )
+    bus.send(can.Message(arbitration_id=0x123, data=[1, 2, 3]))
+    can.interfaces.vector.canlib.xldriver.xlCanTransmit.assert_called()
+
+
+def test_listen_only_false_mocked(mock_xldriver) -> None:
+    """
+    Test Scope:
+        An explicit listen_only=False on the Vector interface.
+    Preconditions:
+        A mocked XL driver.
+    Events:
+        Create a bus with listen_only=False.
+    Evaluate:
+        xlOpenPort is called with a permission mask requesting init access, and
+        the channel output is set to normal mode.
+    """
+    requested = []
+
+    def xl_open_port_recording(*args):
+        requested.append(args[3].value)
+        return xlOpenPort(*args)
+
+    canlib.xldriver.xlOpenPort.side_effect = xl_open_port_recording
+    bus = can.Bus(channel=0, interface="vector", listen_only=False, _testing=True)
+
+    assert requested == [bus.mask]
+    canlib.xldriver.xlCanSetChannelOutput.assert_called_once_with(
+        bus.port_handle, bus.mask, xldefine.XL_OutputMode.XL_OUTPUT_MODE_NORMAL
+    )
+
+
+def test_listen_only_not_requested_mocked(mock_xldriver) -> None:
+    """
+    Test Scope:
+        A Vector bus created without listen_only and without bit timing.
+    Preconditions:
+        A mocked XL driver.
+    Events:
+        Create a bus without listen_only.
+    Evaluate:
+        xlOpenPort is called without requesting init access, the output mode
+        is not written and listen_only reports False.
+    """
+    requested = []
+
+    def xl_open_port_recording(*args):
+        requested.append(args[3].value)
+        return xlOpenPort(*args)
+
+    canlib.xldriver.xlOpenPort.side_effect = xl_open_port_recording
+    bus = can.Bus(channel=0, interface="vector", _testing=True)
+
+    assert requested == [0]
+    canlib.xldriver.xlCanSetChannelOutput.assert_not_called()
+    assert not bus.listen_only
+
+
+@pytest.mark.parametrize("listen_only", [True, False])
+@pytest.mark.parametrize("output_mode", list(xldefine.XL_OutputMode))
+def test_listen_only_without_init_access_mocked(
+    mock_xldriver, monkeypatch, listen_only: bool, output_mode
+) -> None:
+    """
+    Test Scope:
+        listen_only=True and False on a Vector channel without init access.
+    Preconditions:
+        A mocked XL driver that grants no init access and a channel
+        configuration that reports the given output mode.
+    Events:
+        Create a bus with listen_only.
+    Evaluate:
+        The bus opens if the output mode matches the requested mode (SILENT for
+        True, NORMAL for False), otherwise CanInitializationError is raised; the
+        output mode is not written.
+    """
+    can_params = VectorCanParams(0, 0, 0, 0, 0, output_mode, Mock())
+    vcc = Mock(channel_index=0, bus_params=VectorBusParams(Mock(), can_params, Mock()))
+    monkeypatch.setattr(canlib, "get_channel_configs", lambda: [vcc])
+
+    def xl_open_port_without_init_access(*args):
+        xlOpenPort(*args)
+        args[3].value = 0
+        return 0
+
+    canlib.xldriver.xlOpenPort.side_effect = xl_open_port_without_init_access
+    requested = "XL_OUTPUT_MODE_SILENT" if listen_only else "XL_OUTPUT_MODE_NORMAL"
+    if output_mode.name == requested:
+        can.Bus(
+            channel=0, interface="vector", listen_only=listen_only, _testing=True
+        ).shutdown()
+    else:
+        with pytest.raises(can.CanInitializationError):
+            can.Bus(
+                channel=0, interface="vector", listen_only=listen_only, _testing=True
+            )
+    canlib.xldriver.xlCanSetChannelOutput.assert_not_called()
+
 
 @pytest.mark.skipif(not XLDRIVER_FOUND, reason="Vector XL API is unavailable")
 def test_listen_only() -> None:
+    """
+    Test Scope:
+        Listen-only mode with receive_own_messages on the real XL driver.
+    Preconditions:
+        A virtual Vector CAN channel.
+    Events:
+        Open the channel in listen-only mode with receive_own_messages, send a
+        message and receive.
+    Evaluate:
+        The sent message is received back.
+    """
     bus = can.Bus(
         channel=0,
         serial=_find_virtual_can_serial(),

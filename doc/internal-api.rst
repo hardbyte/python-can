@@ -41,8 +41,21 @@ They **might** implement the following:
     * :meth:`~can.BusABC._detect_available_configs` to allow the interface
       to report which configurations are currently available for new
       connections.
-    * :meth:`~can.BusABC.state` property to allow reading and/or changing
-      the bus state.
+    * :meth:`~can.BusABC.state` property to allow reading the bus state.
+      Listen-only mode is requested through a ``listen_only`` constructor
+      parameter instead, see :ref:`listen_only`.
+    * :ref:`listen-only mode <listen_only>`. An interface supports it only if
+      its constructor declares ``listen_only`` as a keyword parameter (a
+      positional-only one is not detected), or
+      forwards ``**kwargs`` to a base class constructor that does; decorators
+      on the constructor must use :func:`functools.wraps`. For any other
+      interface, ``listen_only=True`` raises
+      :class:`~can.exceptions.CanInterfaceNotImplementedError` before its
+      constructor runs. In listen-only mode, :meth:`~can.BusABC.send` must
+      raise :class:`~can.exceptions.CanOperationError`, and the
+      :attr:`~can.BusABC.listen_only` property must report the mode. Override
+      the :attr:`~can.BusABC.listen_only` setter only if the mode can be
+      switched at runtime.
 
 .. note::
 

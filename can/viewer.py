@@ -412,7 +412,9 @@ def _parse_viewer_args(
     )
 
     # add bus options group
-    add_bus_arguments(parser, filter_arg=True, group_title="Bus arguments")
+    add_bus_arguments(
+        parser, filter_arg=True, listen_only_arg=True, group_title="Bus arguments"
+    )
 
     optional = parser.add_argument_group("Optional arguments")
 

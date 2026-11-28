@@ -79,7 +79,7 @@ class slcanBus(BusABC):
         timing: BitTiming | BitTimingFd | None = None,
         sleep_after_open: float = _SLEEP_AFTER_SERIAL_OPEN,
         rtscts: bool = False,
-        listen_only: bool = False,
+        listen_only: bool | None = None,
         timeout: float = 0.001,
         **kwargs: Any,
     ) -> None:
@@ -109,7 +109,9 @@ class slcanBus(BusABC):
             turn hardware handshake (RTS/CTS) on and off
         :param listen_only:
             If True, open interface/channel in listen mode with ``L`` command.
-            Otherwise, the (default) ``O`` command is still used. See ``open`` method.
+            Otherwise, including ``None`` (the default), the ``O`` command is used
+            and the channel opens in normal mode. See ``open`` method.
+            In listen mode, :meth:`send` raises :class:`~can.exceptions.CanOperationError`.
         :param timeout:
             Timeout for the serial or usb device in seconds (default 0.001)
 
@@ -117,7 +119,7 @@ class slcanBus(BusABC):
         :raise CanInterfaceNotImplementedError: if the serial module is missing
         :raise CanInitializationError: if the underlying serial connection could not be established
         """
-        self._listen_only = listen_only
+        self._listen_only = bool(listen_only)
 
         if serial is None:
             raise CanInterfaceNotImplementedError("The serial module is not installed")
@@ -351,6 +353,8 @@ class slcanBus(BusABC):
         return None, False
 
     def send(self, msg: Message, timeout: float | None = None) -> None:
+        if self._listen_only:
+            raise CanOperationError("Cannot send in listen-only mode")
         if timeout != self.serialPortOrig.write_timeout:
             self.serialPortOrig.write_timeout = timeout
         if msg.is_remote_frame:

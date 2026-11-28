@@ -12,6 +12,7 @@ def add_bus_arguments(
     parser: argparse.ArgumentParser,
     *,
     filter_arg: bool = False,
+    listen_only_arg: bool = False,
     prefix: str | None = None,
     group_title: str | None = None,
 ) -> None:
@@ -21,6 +22,8 @@ def add_bus_arguments(
         The argument parser to which the options will be added.
     :param filter_arg:
         Whether to include the filter argument.
+    :param listen_only_arg:
+        Whether to include the ``--listen-only``/``--no-listen-only`` argument.
     :param prefix:
         An optional prefix for the argument names, allowing configuration of multiple buses.
     :param group_title:
@@ -77,6 +80,20 @@ def add_bus_arguments(
         action="store_true",
         help="Activate CAN-FD support",
     )
+
+    if listen_only_arg:
+        flags = [f"--{prefix}-listen-only"] if prefix else ["--listen-only"]
+        dest = f"{prefix}_listen_only" if prefix else "listen_only"
+        group.add_argument(
+            *flags,
+            dest=dest,
+            default=argparse.SUPPRESS,
+            action=argparse.BooleanOptionalAction,
+            help="Open the bus in listen-only mode: receive only, never transmit "
+            "frames, acknowledgements or error frames. "
+            f"--no-{flags[0][2:]} opens the bus in normal mode, overriding a "
+            "listen-only mode set in the configuration.",
+        )
 
     flags = [f"--{prefix}-data-bitrate"] if prefix else ["--data-bitrate"]
     dest = f"{prefix}_data_bitrate" if prefix else "data_bitrate"
@@ -165,6 +182,7 @@ def create_bus_from_namespace(
         "interface",
         "bitrate",
         "fd",
+        "listen_only",
         "data_bitrate",
         "can_filters",
         "timing",

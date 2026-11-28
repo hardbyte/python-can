@@ -6,8 +6,10 @@ This module tests the functions inside of logger.py
 
 import gzip
 import os
+import runpy
 import sys
 import unittest
+import warnings
 from unittest import mock
 from unittest.mock import Mock
 
@@ -66,22 +68,100 @@ class TestLoggerScriptModule(unittest.TestCase):
         self.mock_logger.assert_called_once()
 
     def test_log_virtual_active(self):
+        """
+        Test Scope:
+            The deprecated --active argument of the logger script.
+        Preconditions:
+            A mocked can.Bus returning a mocked bus, and a mocked logger.
+        Events:
+            Run the logger with --active.
+        Evaluate:
+            A DeprecationWarning is emitted, can.Bus is called with
+            listen_only=False, and the bus and the logger are stopped.
+        """
         self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])
 
         sys.argv = self.baseargs + ["--active"]
-        can.logger.main()
-        self.assertSuccessfullCleanup()
-        self.mock_logger.assert_called_once()
-        self.assertEqual(self.mock_virtual_bus.state, can.BusState.ACTIVE)
+        with (
+            mock.patch("can.Bus", return_value=self.mock_virtual_bus) as bus_factory,
+            self.assertWarns(DeprecationWarning),
+        ):
+            can.logger.main()
+        self.assertIs(bus_factory.call_args.kwargs["listen_only"], False)
+        self.mock_virtual_bus.shutdown.assert_called_once()
+        self.loggerToUse.stop.assert_called_once()
 
     def test_log_virtual_passive(self):
+        """
+        Test Scope:
+            The deprecated --passive argument of the logger script.
+        Preconditions:
+            A mocked virtual bus and logger.
+        Events:
+            Run the logger with --passive.
+        Evaluate:
+            A DeprecationWarning is emitted and the bus is created in
+            listen-only mode.
+        """
         self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])
 
         sys.argv = self.baseargs + ["--passive"]
-        can.logger.main()
+        with self.assertWarns(DeprecationWarning):
+            can.logger.main()
         self.assertSuccessfullCleanup()
         self.mock_logger.assert_called_once()
-        self.assertEqual(self.mock_virtual_bus.state, can.BusState.PASSIVE)
+        self.assertIs(self.MockVirtualBus.call_args.kwargs["listen_only"], True)
+
+    def test_passive_deprecation_points_at_script(self):
+        """
+        Test Scope:
+            Source location of the DeprecationWarning for --passive when the
+            logger script runs as __main__.
+        Preconditions:
+            A mocked virtual bus whose recv raises KeyboardInterrupt, and a
+            mocked logger.
+        Events:
+            Run the can.logger module as __main__ with --passive.
+        Evaluate:
+            The DeprecationWarning is attributed to can/logger.py.
+        """
+        self.mock_virtual_bus.recv = Mock(side_effect=KeyboardInterrupt)
+
+        sys.argv = [*self.baseargs, "--passive"]
+        with (
+            mock.patch("can.Logger", self.MockLogger),
+            warnings.catch_warnings(),
+            self.assertWarns(DeprecationWarning) as warning,
+        ):
+            # runpy warns that can.logger is already imported
+            warnings.simplefilter("ignore", RuntimeWarning)
+            runpy.run_module("can.logger", run_name="__main__", alter_sys=True)
+        self.assertEqual(warning.filename, can.logger.__file__)
+
+    def test_state_not_allowed_with_contradicting_listen_only(self):
+        """
+        Test Scope:
+            Combining the deprecated --active and --passive arguments with a
+            contradicting --listen-only or --no-listen-only.
+        Preconditions:
+            A mocked virtual bus whose recv raises KeyboardInterrupt.
+        Events:
+            Run the logger with --active and --listen-only, then with
+            --passive and --no-listen-only.
+        Evaluate:
+            The logger exits with a usage error and no bus is created.
+        """
+        self.mock_virtual_bus.recv = Mock(side_effect=KeyboardInterrupt)
+        for args in (["--active", "--listen-only"], ["--passive", "--no-listen-only"]):
+            with self.subTest(args=args):
+                sys.argv = self.baseargs + args
+                with (
+                    self.assertRaises(SystemExit) as exit_info,
+                    mock.patch("sys.stderr"),
+                ):
+                    can.logger.main()
+                self.assertEqual(exit_info.exception.code, 2)
+                self.MockVirtualBus.assert_not_called()
 
     def test_log_virtual_with_config(self):
         self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])

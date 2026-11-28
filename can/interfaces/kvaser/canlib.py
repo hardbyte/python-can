@@ -14,7 +14,11 @@ import time
 from can import BitTiming, BitTimingFd, BusABC, CanProtocol, Message
 from can.exceptions import CanError, CanInitializationError, CanOperationError
 from can.typechecking import CanFilters
-from can.util import check_or_adjust_timing_clock, time_perfcounter_correlation
+from can.util import (
+    _warn_listen_only_deprecated,
+    check_or_adjust_timing_clock,
+    time_perfcounter_correlation,
+)
 
 from . import constants as canstat
 from . import structures
@@ -230,6 +234,13 @@ if __canlib is not None:
         errcheck=__check_status_initialization,
     )
 
+    canGetBusOutputControl = __get_canlib_function(
+        "canGetBusOutputControl",
+        argtypes=[c_canHandle, ctypes.POINTER(ctypes.c_uint)],
+        restype=canstat.c_canStatus,
+        errcheck=__check_status_initialization,
+    )
+
     canSetAcceptanceFilter = __get_canlib_function(
         "canSetAcceptanceFilter",
         argtypes=[c_canHandle, ctypes.c_uint, ctypes.c_uint, ctypes.c_int],
@@ -376,6 +387,7 @@ class KvaserBus(BusABC):
         channel: int,
         can_filters: CanFilters | None = None,
         timing: BitTiming | BitTimingFd | None = None,
+        listen_only: bool | None = None,
         **kwargs,
     ):
         """
@@ -416,6 +428,19 @@ class KvaserBus(BusABC):
 
         :param bool driver_mode:
             Silent or normal.
+            If ``listen_only`` is also given with a contradicting value,
+            :class:`ValueError` is raised.
+
+            .. deprecated:: 4.7.0
+                Use ``listen_only`` instead.
+        :param listen_only:
+            If True, open the channel in silent mode. In silent mode,
+            :meth:`send` raises :class:`~can.exceptions.CanOperationError`.
+            If False, open the channel in normal mode. If None (the default),
+            the driver mode of the channel is left unchanged. A channel without
+            init access is accepted only if it already is in the requested
+            mode; otherwise :class:`~can.exceptions.CanInitializationError` is
+            raised, for ``listen_only=False`` as well.
 
         :param bool single_handle:
             Use one Kvaser CANLIB bus handle for both reading and writing.
@@ -449,7 +474,16 @@ class KvaserBus(BusABC):
         tseg2 = kwargs.get("tseg2", 0)
         sjw = kwargs.get("sjw", 0)
         no_samp = kwargs.get("no_samp", 0)
-        driver_mode = kwargs.get("driver_mode", DRIVER_MODE_NORMAL)
+        if "driver_mode" in kwargs:
+            _warn_listen_only_deprecated("The 'driver_mode' argument", "'listen_only'")
+            silent = kwargs["driver_mode"] == DRIVER_MODE_SILENT
+            if listen_only is not None and listen_only != silent:
+                raise ValueError(
+                    f"driver_mode={kwargs['driver_mode']!r} contradicts "
+                    f"listen_only={listen_only!r}"
+                )
+            listen_only = silent
+        self._listen_only = bool(listen_only)
         single_handle = kwargs.get("single_handle", False)
         receive_own_messages = kwargs.get("receive_own_messages", False)
         exclusive = kwargs.get("exclusive", False)
@@ -578,12 +612,23 @@ class KvaserBus(BusABC):
                 flags_ = flags
             self._write_handle = canOpenChannel(channel, flags_)
 
-        can_driver_mode = (
-            canstat.canDRIVER_SILENT
-            if driver_mode == DRIVER_MODE_SILENT
-            else canstat.canDRIVER_NORMAL
-        )
-        canSetBusOutputControl(self._write_handle, can_driver_mode)
+        if listen_only is not None:
+            can_driver_mode = (
+                canstat.canDRIVER_SILENT if listen_only else canstat.canDRIVER_NORMAL
+            )
+            # the driver mode requires init access, which only the read handle
+            # can hold; without init access, the call has no effect
+            canSetBusOutputControl(self._read_handle, can_driver_mode)
+            # accept a channel without init access if it already is in the
+            # requested mode, e.g. because another application set it
+            driver_type = ctypes.c_uint(0)
+            canGetBusOutputControl(self._read_handle, ctypes.byref(driver_type))
+            if bool(driver_type.value & canstat.canDRIVER_SILENT) != listen_only:
+                mode = "silent" if listen_only else "normal"
+                raise CanInitializationError(
+                    f"Cannot set {mode} mode on channel {channel}, "
+                    f"probably because the channel was opened without init access"
+                )
 
         self._is_filtered = False
         super().__init__(
@@ -708,6 +753,8 @@ class KvaserBus(BusABC):
             return None, self._is_filtered
 
     def send(self, msg, timeout=None):
+        if self._listen_only:
+            raise CanOperationError("Cannot send in listen-only mode")
         # log.debug("Writing a message: {}".format(msg))
         flags = canstat.canMSG_EXT if msg.is_extended_id else canstat.canMSG_STD
         if msg.is_remote_frame:

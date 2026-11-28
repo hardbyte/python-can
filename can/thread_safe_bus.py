@@ -117,5 +117,15 @@ class ThreadSafeBus(
             self._self_wrapped.state = new_state
 
     @property
+    def listen_only(self) -> bool:
+        # like state, reading must not wait for a thread blocking in recv()
+        return self._self_wrapped.listen_only
+
+    @listen_only.setter
+    def listen_only(self, value: bool) -> None:
+        with self._self_lock_send, self._self_lock_recv:
+            self._self_wrapped.listen_only = value
+
+    @property
     def protocol(self) -> CanProtocol:
         return self._self_wrapped.protocol

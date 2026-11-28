@@ -45,7 +45,8 @@ Configuration
           frame_type='STD',
           operation_mode='normal',
           bitrate=500000,
-          can_filters=None)
+          can_filters=None,
+          listen_only=None)
 
 CHANNEL
  The serial port created by the USB device when connected.
@@ -60,8 +61,15 @@ FRAMETYPE
 OPERATIONMODE
  - "normal"
  - "loopback"
- - "silent"
- - "loopback_and_silent"
+ - "silent" (deprecated since 4.7.0, use ``listen_only=True`` instead)
+ - "loopback_and_silent" (deprecated since 4.7.0, use ``listen_only=True`` with
+   "loopback" instead). With ``listen_only=False``, the deprecated modes raise
+   :class:`ValueError`.
+
+LISTEN_ONLY
+ Open the device in :ref:`listen-only mode <listen_only>`. Combined with
+ OPERATIONMODE "loopback", sent frames are looped back by the device instead of
+ raising :class:`~can.exceptions.CanOperationError`.
 
 BITRATE
  - 1000000

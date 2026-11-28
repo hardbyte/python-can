@@ -5,7 +5,6 @@ Shows how to receive messages via polling.
 """
 
 import can
-from can.bus import BusState
 
 
 def receive_all():
@@ -13,13 +12,9 @@ def receive_all():
 
     # this uses the default configuration (for example from environment variables, or a
     # config file) see https://python-can.readthedocs.io/en/stable/configuration.html
-    with can.Bus() as bus:
-        # set to read-only, only supported on some interfaces
-        try:
-            bus.state = BusState.PASSIVE
-        except NotImplementedError:
-            pass
-
+    # listen-only mode is only supported on some interfaces, see
+    # https://python-can.readthedocs.io/en/stable/bus.html#listen-only-mode
+    with can.Bus(listen_only=True) as bus:
         try:
             while True:
                 msg = bus.recv(1)

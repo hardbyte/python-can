@@ -21,7 +21,12 @@ from can import (
     CanProtocol,
     Message,
 )
-from can.util import check_or_adjust_timing_clock, dlc2len, len2dlc
+from can.util import (
+    _warn_listen_only_deprecated,
+    check_or_adjust_timing_clock,
+    dlc2len,
+    len2dlc,
+)
 
 from .basic import (
     FEATURE_FD_CAPABLE,
@@ -138,10 +143,11 @@ class PcanBus(BusABC):
         self,
         channel: str = "PCAN_USBBUS1",
         device_id: int | None = None,
-        state: BusState = BusState.ACTIVE,
+        state: BusState | None = None,
         timing: BitTiming | BitTimingFd | None = None,
         bitrate: int = 500000,
         receive_own_messages: bool = False,
+        listen_only: bool | None = None,
         **kwargs: Any,
     ):
         """A PCAN USB interface to CAN.
@@ -163,9 +169,13 @@ class PcanBus(BusABC):
             first one that matches the parameter value. If no device is found,
             an exception is raised.
 
-        :param can.bus.BusState state:
+        :param state:
             BusState of the channel.
-            Default is ACTIVE
+            If ``listen_only`` is also given with a contradicting value,
+            :class:`ValueError` is raised.
+
+            .. deprecated:: 4.7.0
+                Use ``listen_only`` instead.
 
         :param timing:
             An instance of :class:`~can.BitTiming` or :class:`~can.BitTimingFd`
@@ -186,6 +196,16 @@ class PcanBus(BusABC):
 
         :param receive_own_messages:
             Enable self-reception of sent messages.
+
+        :param listen_only:
+            Open the channel in listen-only mode. In listen-only mode,
+            :attr:`state` is ``BusState.PASSIVE`` and :meth:`send` raises
+            :class:`~can.exceptions.CanOperationError`. The mode can be switched
+            at runtime with :attr:`listen_only`. If ``None`` (the default), the
+            listen-only mode of the channel is left unchanged. If listen-only
+            mode cannot be set, :class:`~can.exceptions.CanInitializationError`
+            is raised; if it cannot be switched off, e.g. on PCAN-LAN devices,
+            the channel opens anyway and a warning is logged.
 
         :param bool fd:
             Should the Bus be initialized in CAN-FD mode.
@@ -285,10 +305,24 @@ class PcanBus(BusABC):
 
         self.check_api_version()
 
-        if state in [BusState.ACTIVE, BusState.PASSIVE]:
-            self.state = state
-        else:
-            raise ValueError("BusState must be Active or Passive")
+        if state is not None:
+            _warn_listen_only_deprecated("The 'state' argument", "'listen_only'")
+            if state not in [BusState.ACTIVE, BusState.PASSIVE]:
+                raise ValueError("BusState must be Active or Passive")
+            passive = state is BusState.PASSIVE
+            if listen_only is not None and listen_only != passive:
+                raise ValueError(
+                    f"state={state} contradicts listen_only={listen_only!r}"
+                )
+            listen_only = passive
+        if listen_only is not None:
+            try:
+                self._set_listen_only_mode(listen_only, PcanCanInitializationError)
+            except PcanCanInitializationError as error:
+                if listen_only:
+                    raise
+                # e.g. PCAN-LAN devices cannot set PCAN_LISTEN_ONLY
+                log.warning("Cannot switch off listen-only mode: %s", error)
 
         if isinstance(timing, BitTiming):
             timing = check_or_adjust_timing_clock(timing, VALID_PCAN_CAN_CLOCKS)
@@ -373,7 +407,6 @@ class PcanBus(BusABC):
 
         super().__init__(
             channel=channel,
-            state=state,
             bitrate=bitrate,
             **kwargs,
         )
@@ -624,6 +657,8 @@ class PcanBus(BusABC):
         return rx_msg, False
 
     def send(self, msg, timeout=None):
+        if self._listen_only:
+            raise CanOperationError("Cannot send in listen-only mode")
         msgType = (
             PCAN_MESSAGE_EXTENDED.value
             if msg.is_extended_id
@@ -709,26 +744,43 @@ class PcanBus(BusABC):
         return self._can_protocol is CanProtocol.CAN_FD
 
     @property
+    def listen_only(self) -> bool:
+        return self._listen_only
+
+    @listen_only.setter
+    def listen_only(self, value: bool) -> None:
+        self._set_listen_only_mode(bool(value), PcanCanOperationError)
+
+    @property
     def state(self):
-        return self._state
+        """Return the current state of the channel.
+
+        .. deprecated:: 4.7.0
+            Setting the state to switch listen-only mode is deprecated.
+            Use :attr:`listen_only` instead.
+        """
+        return BusState.PASSIVE if self._listen_only else BusState.ACTIVE
 
     @state.setter
     def state(self, new_state):
-        # declare here, which is called by __init__()
-        self._state = new_state  # pylint: disable=attribute-defined-outside-init
+        _warn_listen_only_deprecated("Setting 'bus.state'", "'bus.listen_only'")
+        if new_state is BusState.ACTIVE or new_state is BusState.PASSIVE:
+            self.listen_only = new_state is BusState.PASSIVE
 
-        if new_state is BusState.ACTIVE:
-            self.m_objPCANBasic.SetValue(
-                self.m_PcanHandle, PCAN_LISTEN_ONLY, PCAN_PARAMETER_OFF
-            )
-
-        elif new_state is BusState.PASSIVE:
-            # When this mode is set, the CAN controller does not take part on active events (eg. transmit CAN messages)
-            # but stays in a passive mode (CAN monitor), in which it can analyse the traffic on the CAN bus used by a
-            # PCAN channel. See also the Philips Data Sheet "SJA1000 Stand-alone CAN controller".
-            self.m_objPCANBasic.SetValue(
-                self.m_PcanHandle, PCAN_LISTEN_ONLY, PCAN_PARAMETER_ON
-            )
+    def _set_listen_only_mode(
+        self, listen_only: bool, error_class: type["PcanError"]
+    ) -> None:
+        # When this mode is set, the CAN controller does not take part on active events (eg. transmit CAN messages)
+        # but stays in a passive mode (CAN monitor), in which it can analyse the traffic on the CAN bus used by a
+        # PCAN channel. See also the Philips Data Sheet "SJA1000 Stand-alone CAN controller".
+        result = self.m_objPCANBasic.SetValue(
+            self.m_PcanHandle,
+            PCAN_LISTEN_ONLY,
+            PCAN_PARAMETER_ON if listen_only else PCAN_PARAMETER_OFF,
+        )
+        if result != PCAN_ERROR_OK:
+            raise error_class(self._get_formatted_error(result))
+        self._listen_only = listen_only
 
     @staticmethod
     def _detect_available_configs():

@@ -226,10 +226,25 @@ class SystecTest(unittest.TestCase):
             ),
         )
 
-    @staticmethod
-    def test_bus_passive_state():
+    def test_bus_listen_only(self):
+        """
+        Test Scope:
+            Listen-only mode of the SYS TEC interface.
+        Preconditions:
+            A mocked SYS TEC DLL.
+        Events:
+            Create a listen-only bus, try to send a message, switch
+            listen_only off, then switch it on again.
+        Evaluate:
+            The channel is initialized in listen-only mode, the state is PASSIVE,
+            listen_only is True and send raises CanOperationError without writing
+            a frame. After switching listen_only off, the channel is initialized
+            again in normal mode and the state is ACTIVE. After switching
+            listen_only on again, the channel is initialized in listen-only mode.
+        """
         ucan.UcanInitCanEx2.reset_mock()
-        bus = can.Bus(interface="systec", channel=0, state=can.BusState.PASSIVE)
+        ucan.UcanWriteCanMsgEx.reset_mock()
+        bus = can.Bus(interface="systec", channel=0, listen_only=True)
         ucan.UcanInitCanEx2.assert_called_once_with(
             bus._ucan._handle,
             0,
@@ -244,6 +259,82 @@ class SystecTest(unittest.TestCase):
                 DEFAULT_BUFFER_ENTRIES,
             ),
         )
+        assert bus.state is can.BusState.PASSIVE
+        assert bus.listen_only
+        with self.assertRaises(can.CanOperationError):
+            bus.send(can.Message(arbitration_id=0x321))
+        ucan.UcanWriteCanMsgEx.assert_not_called()
+        ucan.UcanInitCanEx2.reset_mock()
+        bus.listen_only = False
+        ucan.UcanInitCanEx2.assert_called_once_with(
+            bus._ucan._handle,
+            0,
+            InitCanParam(
+                Mode.MODE_NORMAL,
+                Baudrate.BAUD_500kBit,
+                OutputControl.OCR_DEFAULT,
+                AMR_ALL,
+                ACR_ALL,
+                BaudrateEx.BAUDEX_USE_BTR01,
+                DEFAULT_BUFFER_ENTRIES,
+                DEFAULT_BUFFER_ENTRIES,
+            ),
+        )
+        assert not bus.listen_only
+        assert bus.state is can.BusState.ACTIVE
+        ucan.UcanInitCanEx2.reset_mock()
+        bus.listen_only = True
+        assert ucan.UcanInitCanEx2.call_args.args[2].mode == Mode.MODE_LISTEN_ONLY
+
+    def test_bus_passive_state(self):
+        """
+        Test Scope:
+            The deprecated way to request listen-only mode with state PASSIVE.
+        Preconditions:
+            A mocked SYS TEC DLL.
+        Events:
+            Create a bus with state PASSIVE.
+        Evaluate:
+            A DeprecationWarning is emitted and the channel is initialized in
+            listen-only mode.
+        """
+        ucan.UcanInitCanEx2.reset_mock()
+        with self.assertWarns(DeprecationWarning):
+            bus = can.Bus(interface="systec", channel=0, state=can.BusState.PASSIVE)
+        ucan.UcanInitCanEx2.assert_called_once_with(
+            bus._ucan._handle,
+            0,
+            InitCanParam(
+                Mode.MODE_LISTEN_ONLY,
+                Baudrate.BAUD_500kBit,
+                OutputControl.OCR_DEFAULT,
+                AMR_ALL,
+                ACR_ALL,
+                BaudrateEx.BAUDEX_USE_BTR01,
+                DEFAULT_BUFFER_ENTRIES,
+                DEFAULT_BUFFER_ENTRIES,
+            ),
+        )
+
+    def test_listen_only_contradicts_state(self):
+        """
+        Test Scope:
+            An explicit listen_only that contradicts the deprecated state
+            argument.
+        Preconditions:
+            A mocked SYS TEC DLL.
+        Events:
+            Create a bus with listen_only=False and state PASSIVE.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+            can.Bus(
+                interface="systec",
+                channel=0,
+                listen_only=False,
+                state=can.BusState.PASSIVE,
+            )
 
     @staticmethod
     def test_rx_buffer_entries():

@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, cast
 
 from . import util
-from .bus import BusABC
+from .bus import BusABC, _accepts_listen_only
 from .exceptions import CanInterfaceNotImplementedError
 from .interfaces import BACKENDS
 from .typechecking import AutoDetectedConfig, Channel
@@ -68,6 +68,7 @@ def Bus(  # noqa: N802
     interface: str | None = None,
     config_context: str | None = None,
     ignore_config: bool = False,
+    listen_only: bool | None = None,
     **kwargs: Any,
 ) -> BusABC:
     """Create a new bus instance with configuration loading.
@@ -100,11 +101,19 @@ def Bus(  # noqa: N802
         If ``True``, only the given arguments will be used for the bus instantiation. Existing
         configuration sources will be ignored.
 
+    :param listen_only:
+        If ``True``, open the bus in :ref:`listen-only mode <listen_only>`.
+        Set to ``None`` to let it be resolved from the default
+        :ref:`configuration`; if the configuration does not set it either,
+        listen-only mode is not requested.
+        ``listen_only=False`` is accepted by every interface.
+
     :param kwargs:
         ``interface`` specific keyword arguments.
 
     :raises ~can.exceptions.CanInterfaceNotImplementedError:
-        if the ``interface`` isn't recognized or cannot be loaded
+        if the ``interface`` isn't recognized or cannot be loaded,
+        or if it does not support listen-only mode and ``listen_only`` is ``True``
 
     :raises ~can.exceptions.CanInitializationError:
         if the bus cannot be instantiated
@@ -118,12 +127,19 @@ def Bus(  # noqa: N802
         kwargs["interface"] = interface
     if channel is not None:
         kwargs["channel"] = channel
+    if listen_only is not None:
+        kwargs["listen_only"] = listen_only
 
     if not ignore_config:
         kwargs = util.load_config(config=kwargs, context=config_context)
 
     # resolve the bus class to use for that interface
     cls = _get_class_for_interface(kwargs["interface"])
+
+    # drop listen_only=False for interfaces that cannot take the argument,
+    # so that they keep working
+    if not kwargs.get("listen_only", True) and not _accepts_listen_only(cls):
+        del kwargs["listen_only"]
 
     # remove the "interface" key, so it doesn't get passed to the backend
     del kwargs["interface"]
