@@ -59,10 +59,8 @@ Download and install the latest driver for your interface:
 - `Linux <https://www.peak-system.com/Downloads.76.0.html?&L=1>`__ (`also works without <https://www.peak-system.com/fileadmin/media/linux/index.htm>`__, see also :ref:`pcandoc linux installation`)
 - `macOS <https://www.mac-can.com>`__
 
-Note that PCANBasic API timestamps count seconds from system startup. To
-convert these to epoch times, the uptime library is used. If it is not
-available, the times are returned as number of seconds from system
-startup. To install the uptime library, run ``pip install python-can[pcan]``.
+On macOS and Cygwin, install ``python-can[pcan]`` to get epoch timestamps,
+see :ref:`PCAN timestamps <pcandoc timestamps>`.
 
 This library can take advantage of the `Python for Windows Extensions
 <https://github.com/mhammond/pywin32>`__ library if installed.

@@ -1,0 +1,3 @@
+PCAN on Windows now derives the boot time from ``GetTickCount64`` instead of
+``uptime``, and the ``pcan`` extra no longer installs ``uptime`` on Linux and
+Windows.
