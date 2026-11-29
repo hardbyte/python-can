@@ -1,1 +1,1 @@
-Fixed ``EtasBus`` discarding the ``can_filters`` passed to its constructor: the bus installed them and then replaced them with an accept-all filter, so it received every frame.
+Fixed ``EtasBus`` ignoring the ``can_filters`` passed to its constructor: the base class then installed an accept-all filter next to them, so frames with any identifier were received.
