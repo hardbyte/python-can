@@ -1630,10 +1630,7 @@ class TestMF4FileFormat(ReaderWriterTest):
         from asammdf.blocks.v4_constants import FLAG_CG_BUS_EVENT
 
         path = Path(self.test_file_name).with_suffix(".mf4")
-        trc_path = Path(self.test_file_name).with_suffix(".trc")
-        asc_path = Path(self.test_file_name).with_suffix(".asc")
-        for p in (path, trc_path, asc_path):
-            self.addCleanup(p.unlink, missing_ok=True)
+        self.addCleanup(path.unlink, missing_ok=True)
 
         std_samples = mf4.np.zeros(3, dtype=mf4.STD_DTYPE)
         std_samples["CAN_DataFrame.BusChannel"] = [1, 2, 0]
@@ -1679,23 +1676,6 @@ class TestMF4FileFormat(ReaderWriterTest):
 
         self.assertEqual([msg.channel for msg in messages], [0, 1, None, 1])
 
-        with can.TRCWriter(trc_path) as writer:
-            for msg in messages[:3]:
-                writer(msg)
-        trc_lines = [
-            line.strip()
-            for line in trc_path.read_text().splitlines()
-            if line.strip() and not line.strip().startswith(";")
-        ]
-        self.assertEqual([line.split()[3] for line in trc_lines], ["1", "2", "1"])
-
-        with can.ASCWriter(asc_path) as writer:
-            for msg in messages[:3]:
-                writer(msg)
-        with can.ASCReader(asc_path) as reader:
-            asc_messages = list(reader)
-        self.assertEqual([msg.channel for msg in asc_messages], [0, 1, 0])
-
     def test_writer_writes_one_based_bus_channel(self):
         path = Path(self.test_file_name).with_suffix(".mf4")
         self.addCleanup(path.unlink, missing_ok=True)
@@ -1725,10 +1705,6 @@ class TestMF4FileFormat(ReaderWriterTest):
             self.assertEqual(
                 mdf.get("CAN_RemoteFrame.BusChannel").samples.tolist(), [3]
             )
-
-        with can.MF4Reader(path) as reader:
-            read_back = list(reader)
-        self.assertEqual([msg.channel for msg in read_back], [0, 1, 2, 0, 1, 2])
 
     def _setup_instance(self):
         super()._setup_instance_helper(

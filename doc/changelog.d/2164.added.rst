@@ -1,0 +1,3 @@
+Added a ``channel`` parameter to :class:`~can.MF4Writer` to specify the default
+1-based ``BusChannel`` value used when a logged :class:`~can.Message` has no
+channel set (defaults to ``1``).
