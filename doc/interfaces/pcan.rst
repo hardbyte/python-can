@@ -55,6 +55,11 @@ On macOS and Cygwin, this requires the ``uptime`` package
 (``pip install python-can[pcan]``);
 without it, timestamps are relative to system startup.
 
+On macOS, PCBUSB 0.13 timestamps have been reported to lag the wall clock by
+the total time the Mac has slept since boot, including sleep before the bus
+was opened, see :issue:`2092` and
+`PCBUSB issue #26 <https://github.com/mac-can/PCBUSB-Library/issues/26>`__.
+
 Bus
 ---
 
