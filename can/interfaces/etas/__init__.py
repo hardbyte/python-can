@@ -218,7 +218,9 @@ class EtasBus(can.BusABC):
 
     def _apply_filters(self, filters: can.typechecking.CanFilters | None) -> None:
         if self._oci_filters:
-            OCI_RemoveCANFrameFilterEx(self.rxQueue, self._oci_filters, 1)
+            OCI_RemoveCANFrameFilterEx(
+                self.rxQueue, self._oci_filters, len(self._oci_filters)
+            )
 
         # "accept all" filter
         if filters is None:
@@ -241,7 +243,7 @@ class EtasBus(can.BusABC):
             if filter_.get("extended"):
                 f.flagsValue |= OCI_CAN_MSG_FLAG_EXTENDED
                 f.flagsMask |= OCI_CAN_MSG_FLAG_EXTENDED
-            self._oci_filters[i].contents = f
+            self._oci_filters[i] = ctypes.pointer(f)
 
         OCI_AddCANFrameFilterEx(self.rxQueue, self._oci_filters, len(self._oci_filters))
 

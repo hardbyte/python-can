@@ -1,0 +1,1 @@
+Fixed ``EtasBus.set_filters`` removing only the first previously installed filter, so the other old filters stayed active.
