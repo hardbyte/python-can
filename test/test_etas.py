@@ -106,7 +106,22 @@ class EtasBusTest(unittest.TestCase):
         self.assertEqual(self.installed, [(0, 0, 0, 0)])
 
     def test_set_filters_replaces_constructor_filters(self):
-        bus = self._bus(can_filters=[{"can_id": 0x123, "can_mask": 0x7FF}])
+        """
+        Test Scope:
+            EtasBus.set_filters removes every filter installed by the constructor.
+        Preconditions:
+            An EtasBus created with two standard-ID filters.
+        Events:
+            set_filters is called with one different filter.
+        Evaluate:
+            Only the new filter remains installed in the receive queue.
+        """
+        bus = self._bus(
+            can_filters=[
+                {"can_id": 0x123, "can_mask": 0x7FF},
+                {"can_id": 0x124, "can_mask": 0x7FF},
+            ]
+        )
         bus.set_filters([{"can_id": 0x456, "can_mask": 0x7FF}])
         self.assertEqual(
             self.installed,
