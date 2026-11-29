@@ -250,8 +250,16 @@ class Notifier(AbstractContextManager["Notifier"]):
                     logger.debug("suppressed exception: %s", exc)
 
     def _on_message_available(self, bus: BusABC) -> None:
-        if msg := bus.recv(0):
-            self._on_message_received_with_error_handling(msg)
+        try:
+            msg = bus.recv(0)
+        except Exception as exc:  # pylint: disable=broad-except
+            self.exception = exc
+            if not self._on_error(exc):
+                raise
+            logger.debug("suppressed exception: %s", exc)
+        else:
+            if msg:
+                self._on_message_received_with_error_handling(msg)
 
     def _on_message_received_with_error_handling(self, msg: Message) -> None:
         try:
