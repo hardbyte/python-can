@@ -84,7 +84,7 @@ class EtasBusTest(unittest.TestCase):
         extended = self.etas.OCI_CAN_MSG_FLAG_EXTENDED
         self._bus(
             can_filters=[
-                {"can_id": 0x123, "can_mask": 0x7FF, "extended": False},
+                {"can_id": 0x123, "can_mask": 0x7FF},
                 {"can_id": 0x18FF0000, "can_mask": 0x1FFF0000, "extended": True},
             ]
         )
