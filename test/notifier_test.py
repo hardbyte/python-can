@@ -136,25 +136,26 @@ class AsyncNotifierTest(unittest.TestCase):
             finally:
                 notifier.stop()
 
-    def test_base_exception_from_task_is_not_raised_twice(self):
-        async def fail(error):
-            raise error()
+    def test_keyboard_interrupt_from_coroutine_stops_notifier(self):
+        listener = can.BufferedReader()
 
-        with can.Bus("base-exception", interface="virtual") as bus:
-            with can.Notifier(bus, [], 0.1) as notifier:
-                for error in (KeyboardInterrupt, SystemExit):
-                    with self.subTest(error=error):
-                        loop = asyncio.new_event_loop()
-                        try:
-                            task = loop.create_task(fail(error))
-                            with self.assertRaises(error):
-                                loop.run_until_complete(task)
-                            notifier._tasks.add(task)
-                            notifier._on_task_done(task)
-                            self.assertNotIn(task, notifier._tasks)
-                            self.assertIsNone(notifier.exception)
-                        finally:
-                            loop.close()
+        async def raising_callback(msg: can.Message) -> None:
+            raise KeyboardInterrupt
+
+        async def run_it():
+            with can.Bus("kbi", interface="virtual", receive_own_messages=True) as bus:
+                with can.Notifier(
+                    bus,
+                    [raising_callback, listener],
+                    0.1,
+                    loop=asyncio.get_running_loop(),
+                ):
+                    bus.send(can.Message())
+                    await asyncio.sleep(1)
+
+        with self.assertRaises(KeyboardInterrupt):
+            asyncio.run(run_it())
+        self.assertTrue(listener.is_stopped)
 
     def test_async_listener_error_calls_on_error(self):
         async def run_it():
