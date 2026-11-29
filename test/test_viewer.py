@@ -474,6 +474,18 @@ class CanViewerTest(unittest.TestCase):
             )
 
     def test_parse_args(self):
+        """
+        Test Scope:
+            Command-line argument parsing of the viewer script.
+        Preconditions:
+            None.
+        Events:
+            Parse bitrate, channel, decode, filter, interface and listen-only
+            arguments, the help option and an empty argument list.
+        Evaluate:
+            The parsed values match the arguments, the help option exits with
+            code 0 and an empty argument list exits with EINVAL.
+        """
         parsed_args, _ = _parse_viewer_args(["-b", "250000"])
         self.assertEqual(parsed_args.bitrate, 250000)
 
@@ -575,6 +587,12 @@ class CanViewerTest(unittest.TestCase):
 
         parsed_args, _ = _parse_viewer_args(["--interface", "pcan"])
         self.assertEqual(parsed_args.interface, "pcan")
+
+        parsed_args, _ = _parse_viewer_args(["--listen-only"])
+        self.assertIs(parsed_args.listen_only, True)
+
+        parsed_args, _ = _parse_viewer_args(["--no-listen-only"])
+        self.assertIs(parsed_args.listen_only, False)
 
         # Make sure it exits with the correct error code when displaying the help page
         # See: https://github.com/hardbyte/python-can/issues/427

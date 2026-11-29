@@ -26,7 +26,14 @@ class KvaserTest(unittest.TestCase):
         canlib.canBusOn = Mock()
         canlib.canBusOff = Mock()
         canlib.canClose = Mock()
-        canlib.canSetBusOutputControl = Mock()
+        # model a channel with init access: the driver mode reads back as set
+        self.driver_type = constants.canDRIVER_NORMAL
+        canlib.canSetBusOutputControl = Mock(
+            side_effect=lambda hnd, mode: setattr(self, "driver_type", mode)
+        )
+        canlib.canGetBusOutputControl = Mock(
+            side_effect=lambda hnd, ref: setattr(ref._obj, "value", self.driver_type)
+        )
         canlib.canGetChannelData = Mock()
         canlib.canSetAcceptanceFilter = Mock()
         canlib.canWriteSync = Mock()
@@ -316,6 +323,121 @@ class KvaserTest(unittest.TestCase):
                 call[0][1] & constants.canOPEN_NO_INIT_ACCESS,
                 constants.canOPEN_NO_INIT_ACCESS,
             )
+
+        bus.shutdown()
+
+    def test_listen_only(self):
+        """
+        Test Scope:
+            Listen-only mode of the Kvaser interface.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a listen-only bus with separate read and write handles and
+            try to send a message.
+        Evaluate:
+            The bus output of the first opened handle, which holds init access,
+            is set to silent. send raises CanOperationError and no frame is
+            written.
+        """
+        canlib.canSetBusOutputControl.reset_mock()
+        canlib.canOpenChannel = Mock(side_effect=[1, 2])
+        bus = can.Bus(interface="kvaser", channel=0, listen_only=True)
+
+        canlib.canSetBusOutputControl.assert_called_once_with(
+            1, constants.canDRIVER_SILENT
+        )
+        with self.assertRaises(can.CanOperationError):
+            bus.send(can.Message(arbitration_id=0x321, data=[50, 51]))
+        self.assertEqual(self.msg, {})
+
+        bus.shutdown()
+
+    def test_listen_only_without_init_access(self):
+        """
+        Test Scope:
+            listen_only=True and False on a Kvaser channel without init access.
+        Preconditions:
+            A mocked CANLIB in which setting the driver mode has no effect, as
+            on a handle without init access.
+        Events:
+            Create a bus with listen_only, once with the channel already in the
+            requested driver mode and once in the other one.
+        Evaluate:
+            The bus is created if the channel already is in the requested mode,
+            otherwise CanInitializationError is raised.
+        """
+        canlib.canSetBusOutputControl = Mock()
+        modes = (constants.canDRIVER_NORMAL, constants.canDRIVER_SILENT)
+        for listen_only in (False, True):
+            for self.driver_type in modes:
+                with self.subTest(listen_only=listen_only, driver=self.driver_type):
+                    if (self.driver_type == constants.canDRIVER_SILENT) == listen_only:
+                        bus = can.Bus(
+                            interface="kvaser", channel=0, listen_only=listen_only
+                        )
+                        self.assertEqual(bus.listen_only, listen_only)
+                        bus.shutdown()
+                    else:
+                        with self.assertRaises(can.CanInitializationError):
+                            can.Bus(
+                                interface="kvaser", channel=0, listen_only=listen_only
+                            )
+
+    def test_listen_only_not_requested(self):
+        """
+        Test Scope:
+            A Kvaser bus created without listen_only.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a bus without listen_only and driver_mode.
+        Evaluate:
+            The driver mode is not written and listen_only reports False.
+        """
+        canlib.canSetBusOutputControl.assert_not_called()
+        self.assertFalse(self.bus.listen_only)
+
+    def test_listen_only_contradicts_driver_mode(self):
+        """
+        Test Scope:
+            An explicit listen_only that contradicts the deprecated driver_mode
+            argument.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a bus with listen_only=False and driver_mode set to silent.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+            can.Bus(
+                interface="kvaser",
+                channel=0,
+                listen_only=False,
+                driver_mode=canlib.DRIVER_MODE_SILENT,
+            )
+
+    def test_driver_mode_silent_deprecated(self):
+        """
+        Test Scope:
+            The deprecated driver_mode argument of the Kvaser interface.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a bus with driver_mode set to silent.
+        Evaluate:
+            A DeprecationWarning is emitted and the bus output is set to silent.
+        """
+        canlib.canSetBusOutputControl.reset_mock()
+        with self.assertWarns(DeprecationWarning):
+            bus = can.Bus(
+                interface="kvaser", channel=0, driver_mode=canlib.DRIVER_MODE_SILENT
+            )
+
+        self.assertEqual(
+            canlib.canSetBusOutputControl.call_args[0][1], constants.canDRIVER_SILENT
+        )
 
         bus.shutdown()
 

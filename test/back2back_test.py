@@ -8,6 +8,7 @@ import random
 import unittest
 from multiprocessing.dummy import Pool as ThreadPool
 from time import sleep, time
+from unittest.mock import patch
 
 import pytest
 
@@ -436,6 +437,39 @@ class TestThreadSafeBus(Back2BackTestCase):
         self.assertIsInstance(self.bus2.state, can.BusState)
         self.assertIsInstance(self.bus2.protocol, can.CanProtocol)
         self.assertLess(time() - start, 0.5)
+
+        self.assertIsNone(pending.get())
+        receiver.close()
+
+    def test_listen_only_while_recv_blocks(self):
+        """
+        Test Scope:
+            Reading and setting listen_only on a ThreadSafeBus while another
+            thread blocks in recv().
+        Preconditions:
+            The wrapped bus class has a listen_only property that records when
+            it is set.
+        Events:
+            Block in recv() with a timeout of 0.3 s on another thread, then
+            read listen_only and set it to True.
+        Evaluate:
+            Reading returns within 0.2 s, while recv() still blocks; setting
+            reaches the wrapped bus only after 0.25 s, once recv() returned.
+        """
+        set_at = []
+        listen_only = property(lambda _: False, lambda _, value: set_at.append(time()))
+        receiver = ThreadPool(1)
+        with patch.object(type(self.bus2.__wrapped__), "listen_only", listen_only):
+            start = time()
+            pending = receiver.apply_async(self.bus2.recv, (0.3,))
+            sleep(0.1)  # let the receiver take the receive lock
+
+            self.assertIs(self.bus2.listen_only, False)
+            self.assertLess(time() - start, 0.2)
+
+            self.bus2.listen_only = True
+            self.assertEqual(len(set_at), 1)
+            self.assertGreaterEqual(set_at[0] - start, 0.25)
 
         self.assertIsNone(pending.get())
         receiver.close()

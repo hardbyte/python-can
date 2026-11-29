@@ -1,0 +1,1 @@
+Added the ``listen_only`` argument to :func:`can.Bus` and :class:`can.BusABC`, the :attr:`can.BusABC.listen_only` property, and ``--listen-only``/``--no-listen-only`` to ``can.logger`` and ``can.viewer``.

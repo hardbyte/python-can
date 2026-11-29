@@ -67,7 +67,17 @@ class TestPCANBus(unittest.TestCase):
         self.mock_pcan.InitializeFD.assert_not_called()
 
     def test_bus_creation_state_error(self) -> None:
-        with self.assertRaises(ValueError):
+        """
+        Test Scope:
+            An invalid value for the deprecated state argument.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus with state ERROR.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
             can.Bus(interface="pcan", state=BusState.ERROR)
 
     @parameterized.expand([("f_clock", 80_000_000), ("f_clock_mhz", 80)])
@@ -476,21 +486,142 @@ class TestPCANBus(unittest.TestCase):
         ]
     )
     def test_state(self, name, bus_state: BusState, expected_parameter) -> None:
+        """
+        Test Scope:
+            The deprecated way to switch listen-only mode by setting the state.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Set the state to BusState.ACTIVE or BusState.PASSIVE.
+        Evaluate:
+            A DeprecationWarning is emitted and PCAN_LISTEN_ONLY is switched off
+            or on.
+        """
         with self.subTest(name):
             self.bus = can.Bus(interface="pcan")
 
-            self.bus.state = bus_state
-            call_list = self.mock_pcan.SetValue.call_args_list
-            last_call_args_list = call_list[-1][0]
+            with self.assertWarns(DeprecationWarning):
+                self.bus.state = bus_state
             self.assertEqual(
-                last_call_args_list,
+                self.mock_pcan.SetValue.call_args[0],
                 (PCAN_USBBUS1, PCAN_LISTEN_ONLY, expected_parameter),
             )
 
-    def test_state_constructor(self):
-        for state in [BusState.ACTIVE, BusState.PASSIVE]:
-            bus = can.Bus(interface="pcan", state=state)
-            assert bus.state == state
+    def test_state_constructor(self) -> None:
+        """
+        Test Scope:
+            The deprecated state argument of the PCAN bus constructor.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus with state ACTIVE, then one with state PASSIVE passed
+            positionally.
+        Evaluate:
+            Both emit a DeprecationWarning and report the requested state and
+            listen_only value.
+        """
+        with self.assertWarns(DeprecationWarning):
+            bus = can.Bus(interface="pcan", state=BusState.ACTIVE)
+        assert bus.state == BusState.ACTIVE
+        assert not bus.listen_only
+
+        with self.assertWarns(DeprecationWarning):
+            bus = PcanBus("PCAN_USBBUS1", None, BusState.PASSIVE)
+        assert bus.state == BusState.PASSIVE
+        assert bus.listen_only
+
+    def test_listen_only(self) -> None:
+        """
+        Test Scope:
+            Listen-only mode of the PCAN interface.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a listen-only bus, try to send a message, then switch
+            listen_only off.
+        Evaluate:
+            Listen-only mode is switched on, the state is PASSIVE, send raises
+            CanOperationError and no frame is written. Switching listen_only off
+            turns the driver's listen-only mode off and the state becomes ACTIVE.
+        """
+        self.mock_pcan.Write = Mock(return_value=PCAN_ERROR_OK)
+        self.bus = can.Bus(interface="pcan", listen_only=True)
+
+        self.mock_pcan.SetValue.assert_any_call(
+            PCAN_USBBUS1, PCAN_LISTEN_ONLY, PCAN_PARAMETER_ON
+        )
+        assert self.bus.state == BusState.PASSIVE
+        with pytest.raises(can.CanOperationError):
+            self.bus.send(can.Message(arbitration_id=0x123))
+        self.mock_pcan.Write.assert_not_called()
+
+        self.bus.listen_only = False
+        self.assertEqual(
+            self.mock_pcan.SetValue.call_args[0],
+            (PCAN_USBBUS1, PCAN_LISTEN_ONLY, PCAN_PARAMETER_OFF),
+        )
+        assert self.bus.state == BusState.ACTIVE
+
+    def test_listen_only_not_requested(self) -> None:
+        """
+        Test Scope:
+            A PCAN bus created without listen_only.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus without listen_only and state.
+        Evaluate:
+            PCAN_LISTEN_ONLY is not written and listen_only reports False.
+        """
+        self.bus = can.Bus(interface="pcan")
+
+        for call in self.mock_pcan.SetValue.call_args_list:
+            assert call.args[1] != PCAN_LISTEN_ONLY
+        assert not self.bus.listen_only
+
+    def test_listen_only_set_value_fails(self) -> None:
+        """
+        Test Scope:
+            Failure to set PCAN_LISTEN_ONLY.
+        Preconditions:
+            A mocked PCAN-Basic API that rejects PCAN_LISTEN_ONLY.
+        Events:
+            Create a bus with listen_only=True, then create a bus with
+            listen_only=False and set listen_only to True.
+        Evaluate:
+            The constructor raises CanInitializationError for listen_only=True
+            and succeeds for listen_only=False, the setter raises
+            CanOperationError and listen_only stays False.
+        """
+        self.mock_pcan.SetValue = Mock(
+            side_effect=lambda _channel, parameter, _value: (
+                PCAN_ERROR_ILLOPERATION
+                if parameter == PCAN_LISTEN_ONLY
+                else PCAN_ERROR_OK
+            )
+        )
+        with pytest.raises(CanInitializationError):
+            can.Bus(interface="pcan", listen_only=True)
+
+        self.bus = can.Bus(interface="pcan", listen_only=False)
+        with pytest.raises(can.CanOperationError):
+            self.bus.listen_only = True
+        assert not self.bus.listen_only
+
+    def test_listen_only_contradicts_state(self) -> None:
+        """
+        Test Scope:
+            An explicit listen_only that contradicts the deprecated state
+            argument.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus with listen_only=False and state=BusState.PASSIVE.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+            can.Bus(interface="pcan", listen_only=False, state=BusState.PASSIVE)
 
     def test_detect_available_configs(self) -> None:
         if platform.system() == "Darwin":
