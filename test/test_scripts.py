@@ -5,12 +5,20 @@ This module tests that the scripts are all callable.
 """
 
 import errno
+import shutil
 import subprocess
 import sys
+import sysconfig
 import unittest
 from abc import ABCMeta, abstractmethod
 
-from .config import *
+
+def _console_script(name: str) -> str:
+    """Return the path of the console script ``name`` installed with this interpreter."""
+    path = shutil.which(name, path=sysconfig.get_path("scripts"))
+    if path is None:
+        raise FileNotFoundError(f"console script {name!r} is not installed")
+    return path
 
 
 class CanScriptTest(unittest.TestCase, metaclass=ABCMeta):
@@ -28,10 +36,9 @@ class CanScriptTest(unittest.TestCase, metaclass=ABCMeta):
         for command in self._commands():
             try:
                 subprocess.check_output(
-                    command.split(),
+                    command,
                     stderr=subprocess.STDOUT,
                     encoding="utf-8",
-                    shell=IS_WINDOWS,
                 )
             except subprocess.CalledProcessError as e:
                 return_code = e.returncode
@@ -73,8 +80,8 @@ class CanScriptTest(unittest.TestCase, metaclass=ABCMeta):
 class TestLoggerScript(CanScriptTest):
     def _commands(self):
         commands = [
-            "python -m can.logger --help",
-            "can_logger --help",
+            [sys.executable, "-m", "can.logger", "--help"],
+            [_console_script("can_logger"), "--help"],
         ]
         return commands
 
@@ -87,8 +94,8 @@ class TestLoggerScript(CanScriptTest):
 class TestPlayerScript(CanScriptTest):
     def _commands(self):
         commands = [
-            "python -m can.player --help",
-            "can_player --help",
+            [sys.executable, "-m", "can.player", "--help"],
+            [_console_script("can_player"), "--help"],
         ]
         return commands
 
@@ -101,8 +108,8 @@ class TestPlayerScript(CanScriptTest):
 class TestBridgeScript(CanScriptTest):
     def _commands(self):
         commands = [
-            "python -m can.bridge --help",
-            "can_bridge --help",
+            [sys.executable, "-m", "can.bridge", "--help"],
+            [_console_script("can_bridge"), "--help"],
         ]
         return commands
 
@@ -115,8 +122,8 @@ class TestBridgeScript(CanScriptTest):
 class TestLogconvertScript(CanScriptTest):
     def _commands(self):
         commands = [
-            "python -m can.logconvert --help",
-            "can_logconvert --help",
+            [sys.executable, "-m", "can.logconvert", "--help"],
+            [_console_script("can_logconvert"), "--help"],
         ]
         return commands
 
