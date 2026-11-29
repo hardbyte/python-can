@@ -6,6 +6,8 @@ import unittest
 
 import can
 
+from .config import TEST_INTERFACE_SOCKETCAN
+
 
 class RaisingListener(can.Listener):
     def on_message_received(self, msg: can.Message) -> None:
@@ -107,28 +109,52 @@ class AsyncNotifierTest(unittest.TestCase):
         asyncio.run(run_it())
 
     def test_sync_listener_error_calls_on_error_with_loop(self):
-        async def run_it():
-            event = asyncio.Event()
-            collector = ErrorCollector(event)
-            with can.Bus(
-                "sync-listener-error", interface="virtual", receive_own_messages=True
-            ) as bus:
-                notifier = can.Notifier(
-                    bus,
-                    [RaisingListener(), collector],
-                    0.1,
-                    loop=asyncio.get_running_loop(),
-                )
-                try:
-                    bus.send(can.Message())
-                    await asyncio.wait_for(event.wait(), 0.5)
-                    self.assertEqual(len(collector.errors), 1)
-                    self.assertIsInstance(collector.errors[0], ValueError)
-                    self.assertIs(notifier.exception, collector.errors[0])
-                finally:
-                    notifier.stop()
+        asyncio.run(self._sync_listener_error("sync-listener-error", "virtual"))
 
-        asyncio.run(run_it())
+    @unittest.skipUnless(TEST_INTERFACE_SOCKETCAN, "SocketCAN is not available")
+    def test_sync_listener_error_calls_on_error_with_socketcan(self):
+        asyncio.run(self._sync_listener_error("vcan0", "socketcan"))
+
+    async def _sync_listener_error(self, channel, interface):
+        event = asyncio.Event()
+        collector = ErrorCollector(event)
+        with can.Bus(channel, interface=interface, receive_own_messages=True) as bus:
+            notifier = can.Notifier(
+                bus,
+                [RaisingListener(), collector],
+                0.1,
+                loop=asyncio.get_running_loop(),
+            )
+            try:
+                if interface == "socketcan":
+                    self.assertIn(bus.fileno(), notifier._readers)
+                bus.send(can.Message())
+                await asyncio.wait_for(event.wait(), 1.0)
+                self.assertEqual(len(collector.errors), 1)
+                self.assertIsInstance(collector.errors[0], ValueError)
+                self.assertIs(notifier.exception, collector.errors[0])
+            finally:
+                notifier.stop()
+
+    def test_base_exception_from_task_is_not_raised_twice(self):
+        async def fail(error):
+            raise error()
+
+        with can.Bus("base-exception", interface="virtual") as bus:
+            with can.Notifier(bus, [], 0.1) as notifier:
+                for error in (KeyboardInterrupt, SystemExit):
+                    with self.subTest(error=error):
+                        loop = asyncio.new_event_loop()
+                        try:
+                            task = loop.create_task(fail(error))
+                            with self.assertRaises(error):
+                                loop.run_until_complete(task)
+                            notifier._tasks.add(task)
+                            notifier._on_task_done(task)
+                            self.assertNotIn(task, notifier._tasks)
+                            self.assertIsNone(notifier.exception)
+                        finally:
+                            loop.close()
 
     def test_async_listener_error_calls_on_error(self):
         async def run_it():

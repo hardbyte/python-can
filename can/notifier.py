@@ -274,10 +274,9 @@ class Notifier(AbstractContextManager["Notifier"]):
             return
 
         exc = task.exception()
-        if exc is None:
-            return
+        # BaseException from the task has already escaped the event loop.
         if not isinstance(exc, Exception):
-            raise exc
+            return
 
         self.exception = exc
         if not self._on_error(exc):
