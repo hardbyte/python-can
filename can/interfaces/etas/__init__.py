@@ -92,7 +92,6 @@ class EtasBus(can.BusABC):
         )
 
         self._oci_filters = None
-        self.filters = can_filters
 
         # TX
 
@@ -118,7 +117,7 @@ class EtasBus(can.BusABC):
         self.channel_info = channel
 
         # Super call must be after child init since super calls set_filters
-        super().__init__(channel=channel, **kwargs)
+        super().__init__(channel=channel, can_filters=can_filters, **kwargs)
 
     def _recv_internal(self, timeout: float | None) -> tuple[can.Message | None, bool]:
         ociMsgs = (ctypes.POINTER(OCI_CANMessageEx) * 1)()
