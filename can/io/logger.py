@@ -7,16 +7,16 @@ import os
 import pathlib
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import cache
 from types import TracebackType
 from typing import (
     Any,
     ClassVar,
     Final,
     Literal,
+    Self,
 )
-
-from typing_extensions import Self
 
 from .._entry_points import read_entry_points
 from ..message import Message
@@ -51,8 +51,9 @@ MESSAGE_WRITERS: Final[dict[str, type[MessageWriter]]] = {
 }
 
 
+@cache
 def _update_writer_plugins() -> None:
-    """Update available message writer plugins from entry points."""
+    """Discover available message writer plugins once per process."""
     for entry_point in read_entry_points("can.io.message_writer"):
         if entry_point.key in MESSAGE_WRITERS:
             continue
@@ -402,7 +403,7 @@ class SizedRotatingLogger(BaseRotatingLogger):
         new_name = (
             path.stem.split(".")[0]
             + "_"
-            + datetime.now().strftime("%Y-%m-%dT%H%M%S")
+            + datetime.now(tz=UTC).strftime("%Y-%m-%dT%H%M%S")
             + "_"
             + f"#{self.rollover_count:03}"
             + "".join(path.suffixes[-2:])

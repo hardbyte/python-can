@@ -18,10 +18,11 @@ from can.interfaces.udp_multicast.utils import is_msgpack_installed
 
 from .config import (
     IS_CI,
-    IS_OSX,
     IS_PYPY,
     TEST_CAN_FD,
     TEST_INTERFACE_SOCKETCAN,
+    TEST_UDP_MULTICAST_IPv4,
+    TEST_UDP_MULTICAST_IPv6,
 )
 
 
@@ -291,15 +292,13 @@ class BasicTestSocketCan(Back2BackTestCase):
     CHANNEL_2 = "vcan0"
 
 
-# this doesn't even work on Travis CI for macOS; for example, see
-# https://travis-ci.org/github/hardbyte/python-can/jobs/745389871
-@unittest.skipIf(
-    IS_CI and IS_OSX,
-    "not supported for macOS CI",
-)
 @unittest.skipUnless(
     is_msgpack_installed(raise_exception=False),
     "msgpack not installed",
+)
+@unittest.skipUnless(
+    TEST_UDP_MULTICAST_IPv4,
+    "IPv4 UDP multicast not available on this host",
 )
 class BasicTestUdpMulticastBusIPv4(Back2BackTestCase):
     INTERFACE_1 = "udp_multicast"
@@ -312,15 +311,13 @@ class BasicTestUdpMulticastBusIPv4(Back2BackTestCase):
             super().test_unique_message_instances()
 
 
-# this doesn't even work for loopback multicast addresses on Travis CI; for example, see
-# https://travis-ci.org/github/hardbyte/python-can/builds/745065503
-@unittest.skipIf(
-    IS_CI and IS_OSX,
-    "not supported for macOS CI",
-)
 @unittest.skipUnless(
     is_msgpack_installed(raise_exception=False),
     "msgpack not installed",
+)
+@unittest.skipUnless(
+    TEST_UDP_MULTICAST_IPv6,
+    "IPv6 UDP multicast not available on this host",
 )
 class BasicTestUdpMulticastBusIPv6(Back2BackTestCase):
     HOST_LOCAL_MCAST_GROUP_IPv6 = "ff11:7079:7468:6f6e:6465:6d6f:6d63:6173"
@@ -428,6 +425,20 @@ class TestThreadSafeBus(Back2BackTestCase):
         sender_pool.join()
         receiver_pool.close()
         receiver_pool.join()
+
+    def test_state_while_recv_blocks(self):
+        """Reading state and protocol does not wait for a blocked recv() (#1891)."""
+        receiver = ThreadPool(1)
+        pending = receiver.apply_async(self.bus2.recv, (1.0,))
+        sleep(0.1)  # let the receiver take the receive lock
+
+        start = time()
+        self.assertIsInstance(self.bus2.state, can.BusState)
+        self.assertIsInstance(self.bus2.protocol, can.CanProtocol)
+        self.assertLess(time() - start, 0.5)
+
+        self.assertIsNone(pending.get())
+        receiver.close()
 
     @pytest.mark.timeout(180.0 if IS_PYPY else 5.0)
     def test_filtered_bus(self):

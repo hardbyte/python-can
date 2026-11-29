@@ -57,6 +57,7 @@ from .basic import (
     PCAN_MESSAGE_FD,
     PCAN_MESSAGE_RTR,
     PCAN_MESSAGE_STANDARD,
+    PCAN_MESSAGE_STATUS,
     PCAN_NONEBUS,
     PCAN_PARAMETER_OFF,
     PCAN_PARAMETER_ON,
@@ -75,24 +76,40 @@ from .basic import (
     TPCANMsgFD,
 )
 
+if IS_WINDOWS:
+    import ctypes
+
 # Set up logging
 log = logging.getLogger("can.pcan")
 
 MIN_PCAN_API_VERSION = version.parse("4.2.0")
 
-try:
-    # use the "uptime" library if available
-    import uptime
-
-    # boottime() and fromtimestamp() are timezone offset, so the difference is not.
-    if uptime.boottime() is None:
-        boottimeEpoch = 0
+# explicit uninitialized marker 'None' to distinguish from the case where the boot time is 0 (Linux)
+boottimeEpoch = None
+if IS_LINUX:
+    # PCAN-Basic for Linux already returns timestamps relative to the Unix epoch.
+    boottimeEpoch = 0
+elif IS_WINDOWS:
+    # GetTickCount64 exists since Windows Vista and python-can requires
+    # Python >= 3.11, which runs only on Windows 8.1 or newer
+    get_tick_count = ctypes.windll.kernel32.GetTickCount64
+    get_tick_count.restype = ctypes.c_ulonglong
+    tick_count = get_tick_count()
+    boottimeEpoch = time.time() - tick_count / 1000
+else:
+    try:
+        # use the "uptime" library if available
+        import uptime
+    except ImportError:
+        log.warning("uptime library not available")
     else:
-        boottimeEpoch = uptime.boottime().timestamp()
-except ImportError:
-    log.warning(
-        "uptime library not available, timestamps are relative to boot time and not to Epoch UTC",
-    )
+        if boottime := uptime.boottime():
+            boottimeEpoch = boottime.timestamp()
+
+if boottimeEpoch is None:
+    # No success in somehow determining the boottimeEpoch, therefore at least
+    # warn the user about how to interpret the timestamps
+    log.warning("Timestamps are relative to boot time and not to Epoch UTC")
     boottimeEpoch = 0
 
 HAS_EVENTS = False
@@ -112,7 +129,7 @@ elif IS_LINUX:
         import select
 
         HAS_EVENTS = True
-    except Exception:
+    except ImportError:
         pass
 
 
@@ -514,6 +531,8 @@ class PcanBus(BusABC):
                 )
 
             if result == PCAN_ERROR_OK:
+                if pcan_msg.MSGTYPE & PCAN_MESSAGE_STATUS.value:
+                    continue
                 # message received
                 break
 
