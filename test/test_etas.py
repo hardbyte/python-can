@@ -74,6 +74,7 @@ class EtasBusTest(unittest.TestCase):
         self.etas = importlib.import_module("can.interfaces.etas")
 
     def _bus(self, **kwargs) -> can.BusABC:
+        kwargs.setdefault("receive_own_messages", False)
         bus = can.Bus(interface="etas", channel="ETAS://USB/ES581.4:1/CAN:1", **kwargs)
         self.assertIsInstance(bus, self.etas.EtasBus)
         self.addCleanup(bus.shutdown)
