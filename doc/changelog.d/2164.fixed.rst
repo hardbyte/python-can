@@ -1,0 +1,8 @@
+Fixed :class:`~can.MF4Reader` and :class:`~can.MF4Writer` to convert between
+1-based ASAM MDF4 ``BusChannel`` numbers and 0-based :attr:`can.Message.channel`
+values, matching :class:`~can.ASCReader`/:class:`~can.ASCWriter` and
+:class:`~can.BLFReader`/:class:`~can.BLFWriter` so ``can_logconvert`` preserves
+bus numbers when converting from ``.mf4`` to ``.trc``, ``.asc``, or ``.blf``.
+Note that ``.mf4`` files written by earlier :class:`~can.MF4Writer` versions
+contain 0-based ``BusChannel`` values and will now be read back with channel
+numbers shifted down by one (``0`` becomes ``None``, ``1`` becomes ``0``).

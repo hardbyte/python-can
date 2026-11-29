@@ -109,6 +109,7 @@ class MF4Writer(BinaryIOMessageWriter):
         file: StringPathLike | BinaryIO,
         database: StringPathLike | None = None,
         compression_level: int = 2,
+        channel: int = 1,
         **kwargs: Any,
     ) -> None:
         """
@@ -123,6 +124,9 @@ class MF4Writer(BinaryIOMessageWriter):
             * 0 - no compression
             * 1 - deflate (slower, but produces smaller files)
             * 2 - transposition + deflate (slowest, but produces the smallest files)
+        :param channel:
+            default 1-based bus channel to log as when a message has no channel set
+            (default 1)
         """
         asammdf = _import_asammdf("MF4Writer")
         source_information = import_module("asammdf.blocks.v4_blocks").SourceInformation
@@ -134,6 +138,7 @@ class MF4Writer(BinaryIOMessageWriter):
             )
 
         super().__init__(file, mode="w+b")
+        self.channel = channel
         now = datetime.now(tz=UTC)
         self._mdf = cast("MDF4", asammdf.MDF(version="4.10"))
         self._mdf.header.start_time = now
@@ -207,6 +212,11 @@ class MF4Writer(BinaryIOMessageWriter):
 
     def on_message_received(self, msg: Message) -> None:
         channel = channel2int(msg.channel)
+        if channel is None:
+            channel = self.channel
+        else:
+            # Many interfaces start channel numbering at 0 which is invalid
+            channel += 1
 
         timestamp = msg.timestamp
         if timestamp is None:
@@ -217,8 +227,7 @@ class MF4Writer(BinaryIOMessageWriter):
         timestamp -= self._start_time
 
         if msg.is_remote_frame:
-            if channel is not None:
-                self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel
+            self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel
 
             self._rtr_buffer["CAN_RemoteFrame.ID"] = msg.arbitration_id
             self._rtr_buffer["CAN_RemoteFrame.IDE"] = int(msg.is_extended_id)
@@ -229,8 +238,7 @@ class MF4Writer(BinaryIOMessageWriter):
             self._mdf.extend(2, sigs)
 
         elif msg.is_error_frame:
-            if channel is not None:
-                self._err_buffer["CAN_ErrorFrame.BusChannel"] = channel
+            self._err_buffer["CAN_ErrorFrame.BusChannel"] = channel
 
             self._err_buffer["CAN_ErrorFrame.ID"] = msg.arbitration_id
             self._err_buffer["CAN_ErrorFrame.IDE"] = int(msg.is_extended_id)
@@ -254,8 +262,7 @@ class MF4Writer(BinaryIOMessageWriter):
             self._mdf.extend(1, sigs)
 
         else:
-            if channel is not None:
-                self._std_buffer["CAN_DataFrame.BusChannel"] = channel
+            self._std_buffer["CAN_DataFrame.BusChannel"] = channel
 
             self._std_buffer["CAN_DataFrame.ID"] = msg.arbitration_id
             self._std_buffer["CAN_DataFrame.IDE"] = int(msg.is_extended_id)
@@ -362,7 +369,9 @@ class MF4Reader(BinaryIOMessageReader):
                     }
 
                     if "CAN_DataFrame.BusChannel" in names:
-                        kv["channel"] = int(data["CAN_DataFrame.BusChannel"][i])
+                        bus_channel = int(data["CAN_DataFrame.BusChannel"][i])
+                        if bus_channel > 0:
+                            kv["channel"] = bus_channel - 1
                     if "CAN_DataFrame.Dir" in names:
                         if data["CAN_DataFrame.Dir"][i].dtype.kind == "S":
                             kv["is_rx"] = data["CAN_DataFrame.Dir"][i] == b"Rx"
@@ -400,7 +409,9 @@ class MF4Reader(BinaryIOMessageReader):
                     }
 
                     if "CAN_ErrorFrame.BusChannel" in names:
-                        kv["channel"] = int(data["CAN_ErrorFrame.BusChannel"][i])
+                        bus_channel = int(data["CAN_ErrorFrame.BusChannel"][i])
+                        if bus_channel > 0:
+                            kv["channel"] = bus_channel - 1
                     if "CAN_ErrorFrame.Dir" in names:
                         if data["CAN_ErrorFrame.Dir"][i].dtype.kind == "S":
                             kv["is_rx"] = data["CAN_ErrorFrame.Dir"][i] == b"Rx"
@@ -458,7 +469,9 @@ class MF4Reader(BinaryIOMessageReader):
                     }
 
                     if "CAN_RemoteFrame.BusChannel" in names:
-                        kv["channel"] = int(data["CAN_RemoteFrame.BusChannel"][i])
+                        bus_channel = int(data["CAN_RemoteFrame.BusChannel"][i])
+                        if bus_channel > 0:
+                            kv["channel"] = bus_channel - 1
                     if "CAN_RemoteFrame.Dir" in names:
                         if data["CAN_RemoteFrame.Dir"][i].dtype.kind == "S":
                             kv["is_rx"] = data["CAN_RemoteFrame.Dir"][i] == b"Rx"

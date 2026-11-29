@@ -1617,13 +1617,94 @@ class TestMF4FileFormat(ReaderWriterTest):
             self.assertEqual(msg.dlc, length)
             self.assertEqual(msg.timestamp, start.timestamp() + 1.5 + index)
             self.assertEqual(msg.arbitration_id, 0x12345)
-            self.assertEqual(msg.channel, 2)
+            self.assertEqual(msg.channel, 1)
             self.assertTrue(msg.is_error_frame)
             self.assertTrue(msg.is_extended_id)
             self.assertFalse(msg.is_rx)
             self.assertEqual(msg.is_fd, fd)
             self.assertEqual(msg.bitrate_switch, fd)
             self.assertEqual(msg.error_state_indicator, fd)
+
+    def test_bus_channel_one_based_conversion(self):
+        from asammdf.blocks.v4_blocks import SourceInformation
+        from asammdf.blocks.v4_constants import FLAG_CG_BUS_EVENT
+
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        std_samples = mf4.np.zeros(3, dtype=mf4.STD_DTYPE)
+        std_samples["CAN_DataFrame.BusChannel"] = [1, 2, 0]
+        std_samples["CAN_DataFrame.ID"] = [0x100, 0x110, 0x120]
+        std_samples["CAN_DataFrame.DLC"] = 2
+        std_samples["CAN_DataFrame.DataLength"] = 2
+        std_samples["CAN_DataFrame.DataBytes"][:, :2] = [0x50, 0x5A]
+
+        rtr_samples = mf4.np.zeros(1, dtype=mf4.RTR_DTYPE)
+        rtr_samples["CAN_RemoteFrame.BusChannel"] = [2]
+        rtr_samples["CAN_RemoteFrame.ID"] = [0x200]
+        rtr_samples["CAN_RemoteFrame.DLC"] = [4]
+
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        source = SourceInformation(
+            source_type=asammdf.Source.SOURCE_BUS,
+            bus_type=asammdf.Source.BUS_TYPE_CAN,
+        )
+        with asammdf.MDF(version="4.10") as mdf:
+            mdf.header.start_time = start
+            mdf.append(
+                asammdf.Signal(
+                    name="CAN_DataFrame",
+                    samples=std_samples,
+                    timestamps=mf4.np.array([0.0, 0.25, 0.5]),
+                    source=source,
+                )
+            )
+            mdf.append(
+                asammdf.Signal(
+                    name="CAN_RemoteFrame",
+                    samples=rtr_samples,
+                    timestamps=mf4.np.array([0.75]),
+                    source=source,
+                )
+            )
+            for group in mdf.groups:
+                group.channel_group.flags |= FLAG_CG_BUS_EVENT
+            mdf.save(path, overwrite=True)
+
+        with can.MF4Reader(path) as reader:
+            messages = list(reader)
+
+        self.assertEqual([msg.channel for msg in messages], [0, 1, None, 1])
+
+    def test_writer_writes_one_based_bus_channel(self):
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        messages = [
+            can.Message(timestamp=1.0, arbitration_id=0x100, data=b"\x01", channel=0),
+            can.Message(timestamp=2.0, arbitration_id=0x101, data=b"\x02", channel=1),
+            can.Message(
+                timestamp=3.0, arbitration_id=0x102, data=b"\x03", channel="can2"
+            ),
+            can.Message(timestamp=4.0, arbitration_id=0x103, data=b"\x04"),
+            can.Message(timestamp=5.0, is_error_frame=True, channel=1),
+            can.Message(
+                timestamp=6.0, arbitration_id=0x200, is_remote_frame=True, channel=2
+            ),
+        ]
+
+        with can.MF4Writer(path) as writer:
+            for msg in messages:
+                writer(msg)
+
+        with asammdf.MDF(path) as mdf:
+            self.assertEqual(
+                mdf.get("CAN_DataFrame.BusChannel").samples.tolist(), [1, 2, 3, 1]
+            )
+            self.assertEqual(mdf.get("CAN_ErrorFrame.BusChannel").samples.tolist(), [2])
+            self.assertEqual(
+                mdf.get("CAN_RemoteFrame.BusChannel").samples.tolist(), [3]
+            )
 
     def _setup_instance(self):
         super()._setup_instance_helper(
