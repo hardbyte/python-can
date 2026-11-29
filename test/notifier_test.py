@@ -7,6 +7,26 @@ import unittest
 
 import can
 
+from .config import TEST_INTERFACE_SOCKETCAN
+
+
+class RaisingListener(can.Listener):
+    def on_message_received(self, msg: can.Message) -> None:
+        raise ValueError("listener failed")
+
+
+class ErrorCollector(can.Listener):
+    def __init__(self, event: asyncio.Event) -> None:
+        self.event = event
+        self.errors: list[Exception] = []
+
+    def on_message_received(self, msg: can.Message) -> None:
+        pass
+
+    def on_error(self, exc: Exception) -> None:
+        self.errors.append(exc)
+        self.event.set()
+
 
 class NotifierTest(unittest.TestCase):
     def test_single_bus(self):
@@ -163,6 +183,83 @@ class AsyncNotifierTest(unittest.TestCase):
                 recv_msg = await asyncio.wait_for(reader.get_message(), 0.5)
                 self.assertIsNotNone(recv_msg)
                 notifier.stop()
+
+        asyncio.run(run_it())
+
+    def test_sync_listener_error_calls_on_error_with_loop(self):
+        asyncio.run(self._sync_listener_error("sync-listener-error", "virtual"))
+
+    @unittest.skipUnless(TEST_INTERFACE_SOCKETCAN, "SocketCAN is not available")
+    def test_sync_listener_error_calls_on_error_with_socketcan(self):
+        asyncio.run(self._sync_listener_error("vcan0", "socketcan"))
+
+    async def _sync_listener_error(self, channel, interface):
+        event = asyncio.Event()
+        collector = ErrorCollector(event)
+        with can.Bus(channel, interface=interface, receive_own_messages=True) as bus:
+            notifier = can.Notifier(
+                bus,
+                [RaisingListener(), collector],
+                0.1,
+                loop=asyncio.get_running_loop(),
+            )
+            try:
+                if interface == "socketcan":
+                    self.assertIn(bus.fileno(), notifier._readers)
+                bus.send(can.Message())
+                await asyncio.wait_for(event.wait(), 1.0)
+                self.assertEqual(len(collector.errors), 1)
+                self.assertIsInstance(collector.errors[0], ValueError)
+                self.assertIs(notifier.exception, collector.errors[0])
+            finally:
+                notifier.stop()
+
+    def test_keyboard_interrupt_from_coroutine_stops_notifier(self):
+        listener = can.BufferedReader()
+
+        async def raising_callback(msg: can.Message) -> None:
+            raise KeyboardInterrupt
+
+        async def run_it():
+            with can.Bus("kbi", interface="virtual", receive_own_messages=True) as bus:
+                with can.Notifier(
+                    bus,
+                    [raising_callback, listener],
+                    0.1,
+                    loop=asyncio.get_running_loop(),
+                ):
+                    bus.send(can.Message())
+                    await asyncio.sleep(1)
+
+        with self.assertRaises(KeyboardInterrupt):
+            asyncio.run(run_it())
+        self.assertTrue(listener.is_stopped)
+
+    def test_async_listener_error_calls_on_error(self):
+        async def run_it():
+            event = asyncio.Event()
+            collector = ErrorCollector(event)
+
+            async def raising_callback(msg: can.Message) -> None:
+                raise RuntimeError("async listener failed")
+
+            with can.Bus(
+                "async-listener-error", interface="virtual", receive_own_messages=True
+            ) as bus:
+                notifier = can.Notifier(
+                    bus,
+                    [raising_callback, collector],
+                    0.1,
+                    loop=asyncio.get_running_loop(),
+                )
+                try:
+                    bus.send(can.Message())
+                    await asyncio.wait_for(event.wait(), 0.5)
+                    self.assertEqual(len(collector.errors), 1)
+                    self.assertIsInstance(collector.errors[0], RuntimeError)
+                    self.assertIs(notifier.exception, collector.errors[0])
+                finally:
+                    notifier.stop()
 
         asyncio.run(run_it())
 
