@@ -43,22 +43,21 @@ class ReadableBus(can.BusABC):
         self.writer.close()
 
 
-class RaisingListener(can.Listener):
-    def on_message_received(self, msg: can.Message) -> None:
-        raise ValueError("listener failed")
-
-
 class ErrorCollector(can.Listener):
-    def __init__(self, event: asyncio.Event) -> None:
-        self.event = event
+    def __init__(self) -> None:
+        self.messages: list[can.Message] = []
         self.errors: list[Exception] = []
 
     def on_message_received(self, msg: can.Message) -> None:
-        pass
+        self.messages.append(msg)
 
     def on_error(self, exc: Exception) -> None:
         self.errors.append(exc)
-        self.event.set()
+
+
+class RaisingListener(ErrorCollector):
+    def on_message_received(self, msg: can.Message) -> None:
+        raise ValueError("listener failed")
 
 
 class NotifierTest(unittest.TestCase):
@@ -125,6 +124,71 @@ class NotifierTest(unittest.TestCase):
 
                 # find_instance must return the existing instance
                 self.assertEqual(can.Notifier.find_instances(bus), (notifier,))
+
+    def test_listener_errors_stay_with_their_listener(self):
+        """
+        Test Scope:
+            Exceptions raised by listeners of a threaded Notifier.
+        Preconditions:
+            A threaded Notifier on a virtual bus with a listener that raises and
+            handles its own errors, a listener that raises and keeps the default
+            ``on_error`` and has a raising ``stop``, a listener whose
+            ``on_message_received`` and ``on_error`` both raise, and a
+            well-behaved listener.
+        Events:
+            Two messages are sent on the bus.
+        Evaluate:
+            The well-behaved listener receives both messages and no errors, the
+            raising listener receives its own two errors and stays registered,
+            the two listeners with unhandled errors are removed and logged once
+            each, the one with ``stop`` is stopped and its failure is logged,
+            and ``Notifier.exception`` holds a listener error.
+        """
+
+        class Unhandled(can.Listener):
+            def __init__(self):
+                self.stopped = False
+
+            def on_message_received(self, msg):
+                raise RuntimeError("callable failed")
+
+            def stop(self):
+                self.stopped = True
+                raise OSError("stop failed")
+
+        class BrokenHandler(RaisingListener):
+            def on_error(self, exc):
+                raise KeyError("handler failed")
+
+        unhandled = Unhandled()
+        raising = RaisingListener()
+        broken = BrokenHandler()
+        bystander = ErrorCollector()
+        with (
+            can.Bus("isolate", interface="virtual", receive_own_messages=True) as bus,
+            self.assertLogs("can.Notifier", "ERROR") as logs,
+            can.Notifier(bus, [unhandled, raising, broken, bystander], 0.1) as notifier,
+        ):
+            bus.send(can.Message(arbitration_id=1))
+            bus.send(can.Message(arbitration_id=2))
+            deadline = time.monotonic() + 1
+            while (len(bystander.messages) < 2 or len(raising.errors) < 2) and (
+                time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+
+        self.assertEqual([m.arbitration_id for m in bystander.messages], [1, 2])
+        self.assertEqual(bystander.errors, [])
+        self.assertEqual(len(raising.errors), 2)
+        self.assertTrue(all(isinstance(e, ValueError) for e in raising.errors))
+        self.assertIsInstance(notifier.exception, (RuntimeError, ValueError))
+        self.assertEqual(notifier.listeners, {raising, bystander})
+        self.assertTrue(unhandled.stopped)
+        logged = [str(r.exc_info[1]) for r in logs.records if r.exc_info]
+        self.assertEqual(logged.count("callable failed"), 1)
+        self.assertEqual(logged.count("listener failed"), 1)
+        self.assertIn("handler failed", "\n".join(logs.output))
+        self.assertIn("stop failed", "\n".join(logs.output))
 
 
 class AsyncNotifierTest(unittest.TestCase):
@@ -233,24 +297,119 @@ class AsyncNotifierTest(unittest.TestCase):
 
         asyncio.run(run_it())
 
-    def test_active_listener_error_is_reported_to_event_loop(self):
+    def test_unhandled_listener_error_is_logged(self):
+        """
+        Test Scope:
+            Unhandled exception of a coroutine listener in an asyncio Notifier.
+        Preconditions:
+            An asyncio Notifier on a virtual bus with a coroutine callable that
+            has no ``on_error`` and fails once released, and a well-behaved
+            listener.
+        Events:
+            Two messages are sent on the bus; once both coroutines have started
+            and the well-behaved listener has both messages, the coroutines are
+            released and fail.
+        Evaluate:
+            The well-behaved listener receives both messages and no errors, the
+            failing callable is removed, both failures are logged, the error is
+            stored in ``Notifier.exception``, and the event loop's exception
+            handler is not called.
+        """
+
+        started = []
+        release = asyncio.Event()
+
+        async def raising_callable(msg):
+            started.append(msg)
+            await release.wait()
+            raise RuntimeError("callable failed")
+
         async def run_it():
             loop = asyncio.get_running_loop()
-            errors = []
-            loop.set_exception_handler(lambda loop, context: errors.append(context))
+            loop_errors = []
+            loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+            bystander = ErrorCollector()
+            with (
+                can.Bus(
+                    "unhandled", interface="virtual", receive_own_messages=True
+                ) as bus,
+                self.assertLogs("can.Notifier", "ERROR") as logs,
+                can.Notifier(
+                    bus, [raising_callable, bystander], 0.1, loop=loop
+                ) as notifier,
+            ):
+                bus.send(can.Message(arbitration_id=1))
+                bus.send(can.Message(arbitration_id=2))
+                for _ in range(100):
+                    if len(bystander.messages) == 2 and len(started) == 2:
+                        break
+                    await asyncio.sleep(0.01)
+                release.set()
+                for _ in range(100):
+                    if len([r for r in logs.records if r.exc_info]) == 2:
+                        break
+                    await asyncio.sleep(0.01)
+            self.assertEqual([m.arbitration_id for m in bystander.messages], [1, 2])
+            self.assertEqual(bystander.errors, [])
+            self.assertEqual(notifier.listeners, {bystander})
+            self.assertIsInstance(notifier.exception, RuntimeError)
+            self.assertEqual(len([r for r in logs.records if r.exc_info]), 2)
+            self.assertEqual(loop_errors, [])
 
-            def raising_listener(msg):
-                raise ValueError("active listener failed")
+        asyncio.run(run_it())
 
-            notifier = can.Notifier([], [raising_listener], loop=loop)
-            try:
-                loop.call_soon_threadsafe(notifier._on_message_received, can.Message())
-                await asyncio.sleep(0)
-                self.assertEqual(len(errors), 1)
-                self.assertIsInstance(errors[0]["exception"], ValueError)
-                self.assertEqual(str(errors[0]["exception"]), "active listener failed")
-            finally:
-                notifier.stop()
+    def test_listener_failing_after_stop_is_not_stopped_again(self):
+        """
+        Test Scope:
+            Unhandled exception of a coroutine returned by a listener after
+            ``Notifier.stop()`` in an asyncio Notifier.
+        Preconditions:
+            An asyncio Notifier on a virtual bus with a listener that has no
+            ``on_error``, counts its ``stop()`` calls, and returns a coroutine
+            that fails once released.
+        Events:
+            A message is sent on the bus, the Notifier is stopped while the
+            coroutine waits, then the coroutine is released and fails.
+        Evaluate:
+            The failure is logged once and the listener's ``stop()`` was called
+            exactly once.
+        """
+
+        class FailingListener(can.Listener):
+            def __init__(self) -> None:
+                self.started = asyncio.Event()
+                self.release = asyncio.Event()
+                self.stop_calls = 0
+
+            def on_message_received(self, msg: can.Message) -> None:
+                raise NotImplementedError
+
+            async def __call__(self, msg: can.Message) -> None:
+                self.started.set()
+                await self.release.wait()
+                raise RuntimeError("listener failed")
+
+            def stop(self) -> None:
+                self.stop_calls += 1
+
+        async def run_it():
+            listener = FailingListener()
+            with (
+                can.Bus("late", interface="virtual", receive_own_messages=True) as bus,
+                self.assertLogs("can.Notifier", "ERROR") as logs,
+            ):
+                with can.Notifier(
+                    bus, [listener], 0.1, loop=asyncio.get_running_loop()
+                ):
+                    bus.send(can.Message())
+                    await asyncio.wait_for(listener.started.wait(), 1)
+                listener.release.set()
+                for _ in range(100):
+                    if logs.records:
+                        break
+                    await asyncio.sleep(0.01)
+            self.assertEqual(len(logs.records), 1)
+            self.assertEqual(listener.stop_calls, 1)
 
         asyncio.run(run_it())
 
@@ -276,12 +435,26 @@ class AsyncNotifierTest(unittest.TestCase):
         asyncio.run(self._sync_listener_error("vcan0", "socketcan"))
 
     async def _sync_listener_error(self, channel, interface):
-        event = asyncio.Event()
-        collector = ErrorCollector(event)
+        """
+        Test Scope:
+            Exception of a synchronous listener in an asyncio Notifier, read
+            through a receive thread (virtual) or a file descriptor (socketcan).
+        Preconditions:
+            An asyncio Notifier with a raising listener that handles its own
+            errors and a well-behaved listener.
+        Events:
+            A message is sent on the bus.
+        Evaluate:
+            Only the raising listener receives the error, the well-behaved
+            listener receives the message, and ``Notifier.exception`` holds the
+            error.
+        """
+        raising = RaisingListener()
+        bystander = ErrorCollector()
         with can.Bus(channel, interface=interface, receive_own_messages=True) as bus:
             notifier = can.Notifier(
                 bus,
-                [RaisingListener(), collector],
+                [raising, bystander],
                 0.1,
                 loop=asyncio.get_running_loop(),
             )
@@ -289,10 +462,15 @@ class AsyncNotifierTest(unittest.TestCase):
                 if interface == "socketcan":
                     self.assertIn(bus.fileno(), notifier._readers)
                 bus.send(can.Message())
-                await asyncio.wait_for(event.wait(), 1.0)
-                self.assertEqual(len(collector.errors), 1)
-                self.assertIsInstance(collector.errors[0], ValueError)
-                self.assertIs(notifier.exception, collector.errors[0])
+                for _ in range(100):
+                    if raising.errors and bystander.messages:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(len(raising.errors), 1)
+                self.assertIsInstance(raising.errors[0], ValueError)
+                self.assertEqual(len(bystander.messages), 1)
+                self.assertEqual(bystander.errors, [])
+                self.assertIs(notifier.exception, raising.errors[0])
             finally:
                 notifier.stop()
 
@@ -318,28 +496,47 @@ class AsyncNotifierTest(unittest.TestCase):
         self.assertTrue(listener.is_stopped)
 
     def test_async_listener_error_calls_on_error(self):
-        async def run_it():
-            event = asyncio.Event()
-            collector = ErrorCollector(event)
+        """
+        Test Scope:
+            Exception of a coroutine returned by a listener in an asyncio Notifier.
+        Preconditions:
+            An asyncio Notifier on a virtual bus with a listener whose coroutine
+            raises and which handles its own errors, and a well-behaved listener.
+        Events:
+            A message is sent on the bus.
+        Evaluate:
+            Only the raising listener receives the error, the well-behaved
+            listener receives the message, and ``Notifier.exception`` holds the
+            error.
+        """
 
-            async def raising_callback(msg: can.Message) -> None:
+        class AsyncRaisingListener(ErrorCollector):
+            async def __call__(self, msg: can.Message) -> None:
                 raise RuntimeError("async listener failed")
 
+        async def run_it():
+            raising = AsyncRaisingListener()
+            bystander = ErrorCollector()
             with can.Bus(
                 "async-listener-error", interface="virtual", receive_own_messages=True
             ) as bus:
                 notifier = can.Notifier(
                     bus,
-                    [raising_callback, collector],
+                    [raising, bystander],
                     0.1,
                     loop=asyncio.get_running_loop(),
                 )
                 try:
                     bus.send(can.Message())
-                    await asyncio.wait_for(event.wait(), 0.5)
-                    self.assertEqual(len(collector.errors), 1)
-                    self.assertIsInstance(collector.errors[0], RuntimeError)
-                    self.assertIs(notifier.exception, collector.errors[0])
+                    for _ in range(100):
+                        if raising.errors and bystander.messages:
+                            break
+                        await asyncio.sleep(0.01)
+                    self.assertEqual(len(raising.errors), 1)
+                    self.assertIsInstance(raising.errors[0], RuntimeError)
+                    self.assertEqual(len(bystander.messages), 1)
+                    self.assertEqual(bystander.errors, [])
+                    self.assertIs(notifier.exception, raising.errors[0])
                 finally:
                     notifier.stop()
 

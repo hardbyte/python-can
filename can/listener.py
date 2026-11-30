@@ -40,9 +40,15 @@ class Listener(ABC):
         self.on_message_received(msg)
 
     def on_error(self, exc: Exception) -> None:
-        """This method is called to handle any exception in the receive thread.
+        """Handle an exception related to this listener.
 
-        :param exc: The exception causing the thread to stop
+        This method is called when receiving messages for this listener fails or
+        when this listener fails to process a message. Return normally if the
+        exception is handled. The default implementation raises
+        :class:`NotImplementedError` to signal that this listener does not handle
+        exceptions. See :class:`~can.Notifier` for how it calls this method.
+
+        :param exc: The exception to handle
         """
         raise NotImplementedError()
 
