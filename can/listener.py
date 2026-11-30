@@ -139,7 +139,7 @@ class AsyncBufferedReader(
 
     def __init__(self, **kwargs: Any) -> None:
         self._is_stopped: bool = False
-        self.buffer: asyncio.Queue[Message]
+        self.buffer: asyncio.Queue[Message | Exception]
 
         if "loop" in kwargs:
             warnings.warn(
@@ -158,6 +158,14 @@ class AsyncBufferedReader(
         if not self._is_stopped:
             self.buffer.put_nowait(msg)
 
+    def on_error(self, exc: Exception) -> None:
+        """Queue a receive error to be raised after earlier buffered messages.
+
+        Must only be called inside an event loop!
+        """
+        if not self._is_stopped:
+            self.buffer.put_nowait(exc)
+
     async def get_message(self) -> Message:
         """
         Retrieve the latest message when awaited for::
@@ -165,14 +173,18 @@ class AsyncBufferedReader(
             msg = await reader.get_message()
 
         :return: The CAN message.
+        :raises Exception: An error reported by the notifier, in receive order.
         """
-        return await self.buffer.get()
+        result = await self.buffer.get()
+        if isinstance(result, Exception):
+            raise result
+        return result
 
     def __aiter__(self) -> Self:
         return self
 
     async def __anext__(self) -> Message:
-        return await self.buffer.get()
+        return await self.get_message()
 
     def stop(self) -> None:
         self._is_stopped = True

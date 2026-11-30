@@ -185,6 +185,19 @@ class BufferedReaderPollingTest(unittest.TestCase):
             reader(message)
 
 
+class AsyncBufferedReaderTest(unittest.IsolatedAsyncioTestCase):
+    async def test_get_message_raises_error_and_stop_rejects_new_errors(self):
+        reader = can.AsyncBufferedReader()
+        failure = can.CanOperationError("receive failed")
+        reader.on_error(failure)
+        reader.stop()
+        reader.on_error(can.CanOperationError("after stop"))
+        with self.assertRaises(can.CanOperationError) as caught:
+            await reader.get_message()
+        self.assertIs(caught.exception, failure)
+        self.assertTrue(reader.buffer.empty())
+
+
 def test_deprecated_loop_arg(recwarn):
     try:
         loop = asyncio.get_running_loop()
