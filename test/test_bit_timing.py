@@ -255,9 +255,7 @@ def test_iterate_from_sample_point_wider_brp():
     assert any(bt.brp == 40 and bt.tseg1 == 13 and bt.tseg2 == 2 for bt in solutions)
 
 
-@pytest.mark.parametrize(
-    "ranges", [{"tseg1_max": 1}, {"tseg2_max": 1}, {"brp_max": 0}]
-)
+@pytest.mark.parametrize("ranges", [{"tseg1_max": 1}, {"tseg2_max": 1}, {"brp_max": 0}])
 def test_from_sample_point_rejects_impossible_ranges(ranges):
     # A limit below the smallest legal register value can never accept a timing, so the
     # arguments are refused instead of silently returning "no suitable bit timings" (#2083).
