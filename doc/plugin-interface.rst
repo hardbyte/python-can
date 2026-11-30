@@ -62,33 +62,37 @@ The table below lists interface drivers that can be added by installing addition
 .. note::
    The packages listed below are maintained by other authors. Any issues should be reported in their corresponding repository and **not** in the python-can repository.
 
-+----------------------------+----------------------------------------------------------+
-| Name                       | Description                                              |
-+============================+==========================================================+
-| `python-can-canine`_       | CAN Driver for the CANine CAN interface                  |
-+----------------------------+----------------------------------------------------------+
-| `python-can-cvector`_      | Cython based version of the 'VectorBus'                  |
-+----------------------------+----------------------------------------------------------+
-| `python-can-remote`_       | CAN over network bridge                                  |
-+----------------------------+----------------------------------------------------------+
-| `python-can-sontheim`_     | CAN Driver for Sontheim CAN interfaces (e.g. CANfox)     |
-+----------------------------+----------------------------------------------------------+
-| `zlgcan`_                  | Python wrapper for zlgcan-driver-rs                      |
-+----------------------------+----------------------------------------------------------+
-| `python-can-cando`_        | Python wrapper for Netronics' CANdo and CANdoISO         |
-+----------------------------+----------------------------------------------------------+
-| `python-can-candle`_       | A full-featured driver for candleLight                   |
-+----------------------------+----------------------------------------------------------+
-| `python-can-coe`_          | A CAN-over-Ethernet interface for Technische Alternative |
-+----------------------------+----------------------------------------------------------+
-| `RP1210`_                  | CAN channels in RP1210 Vehicle Diagnostic Adapters       |
-+----------------------------+----------------------------------------------------------+
-| `python-can-damiao`_       | Interface for Damiao USB-CAN adapters                    |
-+----------------------------+----------------------------------------------------------+
-| `python-can-hub`_          | Remote CAN interfaces over can-hub (QUIC/TLS/TCP/unix)   |
-+----------------------------+----------------------------------------------------------+
-| `python-can-cansub`_       | CSS Electronics CANsub CAN-USB/Ethernet interfaces       |
-+----------------------------+----------------------------------------------------------+
+.. list-table::
+   :header-rows: 1
+
+   * - Name
+     - Description
+   * - `python-can-canine`_
+     - CAN Driver for the CANine CAN interface
+   * - `python-can-cvector`_
+     - Cython based version of the 'VectorBus'
+   * - `python-can-remote`_
+     - CAN over network bridge
+   * - `python-can-sontheim`_
+     - CAN Driver for Sontheim CAN interfaces (e.g. CANfox)
+   * - `zlgcan`_
+     - Python wrapper for zlgcan-driver-rs
+   * - `python-can-cando`_
+     - Python wrapper for Netronics' CANdo and CANdoISO
+   * - `python-can-candle`_
+     - A full-featured driver for candleLight
+   * - `python-can-coe`_
+     - A CAN-over-Ethernet interface for Technische Alternative
+   * - `RP1210`_
+     - CAN channels in RP1210 Vehicle Diagnostic Adapters
+   * - `python-can-damiao`_
+     - Interface for Damiao USB-CAN adapters
+   * - `python-can-hub`_
+     - Remote CAN interfaces over can-hub (QUIC/TLS/TCP/unix)
+   * - `python-can-cansub`_
+     - CSS Electronics CANsub CAN-USB/Ethernet interfaces
+   * - `python-can-flexible-serial`_
+     - Configurable framed binary protocol over serial (delimiters, ID width, CRC, flags, timestamp)
 
 .. _python-can-canine: https://github.com/tinymovr/python-can-canine
 .. _python-can-cvector: https://github.com/zariiii9003/python-can-cvector
@@ -102,4 +106,5 @@ The table below lists interface drivers that can be added by installing addition
 .. _python-can-damiao: https://github.com/gaoyichuan/python-can-damiao
 .. _python-can-hub: https://github.com/can-hub-io/can-hub/tree/main/python
 .. _python-can-cansub: https://github.com/CSS-Electronics/python-can-cansub
+.. _python-can-flexible-serial: https://github.com/mattbulow/python-can-flexible-serial
 

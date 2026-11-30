@@ -1,0 +1,1 @@
+Added the `python-can-flexible-serial <https://github.com/mattbulow/python-can-flexible-serial>`__ plugin to the plugin interface documentation, installable with the ``flexible-serial`` extra.

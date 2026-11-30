@@ -76,6 +76,7 @@ rp1210 = ["rp1210>=1.0.1"]
 damiao = ["python-can-damiao"]
 canhub = ["python-can-hub"]
 cansub = ["python-can-cansub"]
+flexible-serial = ["python-can-flexible-serial>=0.2.4"]
 viewer = [
     "windows-curses; platform_system == 'Windows' and platform_python_implementation=='CPython'"
 ]
