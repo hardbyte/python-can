@@ -1,0 +1,1 @@
+Add a ``can.viewer --separate-dlc`` option to keep separate rows and receive statistics for messages sharing an ID with different payload lengths.

@@ -31,6 +31,11 @@ A screenshot of the application can be seen below:
     :width: 100%
 
 The first column is the number of times a frame with the particular ID that has been received, next is the timestamp of the frame relative to the first received message. The third column is the time between the current frame relative to the previous one. Next is the length of the frame, the data and then the decoded data converted according to the ``-d`` argument. The top red row indicates an error frame. 
+Use ``--separate-dlc`` to display messages with the same CAN ID but different
+payload lengths on separate rows. Each row retains its own count and interval;
+this is useful for CAN FD protocols that reuse an ID for different lengths.
+Without this option, changing the length replaces the existing row as before.
+
 There are several keyboard shortcuts that can be used with the viewer script, they function as follows:
 
 * ESCAPE - Quit the viewer script

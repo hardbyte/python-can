@@ -36,7 +36,7 @@ from unittest.mock import patch
 import pytest
 
 import can
-from can.viewer import CanViewer, _parse_viewer_args
+from can.viewer import CanViewer, _parse_viewer_args, main
 
 # Allow the curses module to be missing (e.g. on PyPy on Windows)
 try:
@@ -161,6 +161,87 @@ class CanViewerTest(unittest.TestCase):
         # Run the viewer after the test, this is done, so we can receive the CAN-Bus messages and make sure that they
         # are parsed correctly
         self.can_viewer.run()
+
+    def test_separate_dlc_preserves_each_length(self):
+        for separate_dlc, expected in (
+            (False, {20: 1}),
+            (True, {20: 2, 24: 1, 32: 1, 48: 1}),
+        ):
+            with self.subTest(separate_dlc=separate_dlc):
+                self.can_viewer.ids = {}
+                self.can_viewer.separate_dlc = separate_dlc
+                for timestamp, length in enumerate((20, 24, 32, 48, 20), start=10):
+                    self.can_viewer.draw_can_bus_message(
+                        can.Message(
+                            timestamp=timestamp,
+                            arbitration_id=0x507,
+                            is_extended_id=False,
+                            is_fd=True,
+                            data=[length] * length,
+                        )
+                    )
+                self.assertEqual(
+                    {
+                        row["msg"].dlc: row["count"]
+                        for row in self.can_viewer.ids.values()
+                    },
+                    expected,
+                )
+                self.assertEqual(
+                    len({row["row"] for row in self.can_viewer.ids.values()}),
+                    len(expected),
+                )
+
+    def test_separate_dlc_sort_preserves_frame_format_and_counts(self):
+        self.can_viewer.separate_dlc = True
+        frames = [
+            (0x123, True, 8),
+            (0x507, False, 24),
+            (0x507, False, 20),
+            (0x123, False, 8),
+        ]
+        for identifier, extended, length in frames:
+            self.can_viewer.draw_can_bus_message(
+                can.Message(
+                    timestamp=10,
+                    arbitration_id=identifier,
+                    is_extended_id=extended,
+                    is_fd=True,
+                    data=[0] * length,
+                )
+            )
+        self.assertEqual(len(self.can_viewer.ids), 4)
+        self.can_viewer.paused = True
+        with (
+            patch.object(self.stdscr_dummy, "getch", side_effect=[ord("s"), ord("q")]),
+            patch("curses.is_term_resized", return_value=False),
+        ):
+            self.can_viewer.run()
+        ordered = sorted(self.can_viewer.ids.values(), key=lambda row: row["row"])
+        self.assertEqual(
+            [
+                (row["msg"].arbitration_id, row["msg"].is_extended_id, row["msg"].dlc)
+                for row in ordered
+            ],
+            [
+                (0x123, False, 8),
+                (0x507, False, 20),
+                (0x507, False, 24),
+                (0x123, True, 8),
+            ],
+        )
+        self.assertTrue(all(row["count"] == 1 for row in ordered))
+        self.stdscr_dummy.key_counter = 200
+
+    def test_separate_dlc_option_reaches_viewer(self):
+        with (
+            patch("sys.argv", ["can.viewer", "-i", "virtual", "--separate-dlc"]),
+            patch("can.viewer.curses.wrapper") as wrapper,
+            patch("can.viewer.create_bus_from_namespace") as create_bus,
+        ):
+            main()
+        self.assertEqual(wrapper.call_args.kwargs, {"separate_dlc": True})
+        self.assertIs(wrapper.call_args.args[1], create_bus.return_value)
 
     def _receive_statistics_fixture(self):
         for index, (identifier, extended) in enumerate(
@@ -486,6 +567,11 @@ class CanViewerTest(unittest.TestCase):
             The parsed values match the arguments, the help option exits with
             code 0 and an empty argument list exits with EINVAL.
         """
+        parsed_args, _ = _parse_viewer_args(["-i", "virtual", "--separate-dlc"])
+        self.assertTrue(parsed_args.separate_dlc)
+        parsed_args, _ = _parse_viewer_args(["-i", "virtual"])
+        self.assertFalse(parsed_args.separate_dlc)
+
         parsed_args, _ = _parse_viewer_args(["-b", "250000"])
         self.assertEqual(parsed_args.bitrate, 250000)
 
