@@ -253,6 +253,7 @@ class Notifier(AbstractContextManager["Notifier"]):
         try:
             msg = bus.recv(0)
         except Exception as exc:  # pylint: disable=broad-except
+            self._loop.remove_reader(bus.fileno())  # type: ignore[union-attr]
             self.exception = exc
             if not self._on_error(exc):
                 raise

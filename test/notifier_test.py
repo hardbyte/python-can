@@ -2,12 +2,45 @@
 
 import asyncio
 import io
+import socket
 import time
 import unittest
+from collections import deque
 
 import can
 
 from .config import TEST_INTERFACE_SOCKETCAN
+
+
+class ReadableBus(can.BusABC):
+    """Use a real selectable socket to signal queued backend results."""
+
+    def __init__(self):
+        self.reader, self.writer = socket.socketpair()
+        self.results = deque()
+        super().__init__(channel="async-error-test")
+
+    def send(self, msg, timeout=None):
+        raise NotImplementedError
+
+    def fileno(self):
+        return self.reader.fileno()
+
+    def inject(self, result):
+        self.results.append(result)
+        self.writer.sendall(b"x")
+
+    def _recv_internal(self, timeout):
+        self.reader.recv(1)
+        result = self.results.popleft()
+        if isinstance(result, Exception):
+            raise result
+        return result, True
+
+    def shutdown(self):
+        super().shutdown()
+        self.reader.close()
+        self.writer.close()
 
 
 class RaisingListener(can.Listener):
@@ -95,6 +128,55 @@ class NotifierTest(unittest.TestCase):
 
 
 class AsyncNotifierTest(unittest.TestCase):
+    def test_receive_error_reaches_buffered_reader_in_order(self):
+        async def run_it():
+            loop = asyncio.get_running_loop()
+            if not isinstance(loop, asyncio.SelectorEventLoop):
+                self.skipTest("requires a selectable file-descriptor event loop")
+            loop_errors = []
+            loop.set_exception_handler(
+                lambda _loop, context: loop_errors.append(context)
+            )
+            reader = can.AsyncBufferedReader()
+            first = can.Message(arbitration_id=1)
+            following = can.Message(arbitration_id=2)
+            failure = can.CanOperationError("interface disconnected")
+            with (
+                ReadableBus() as bus,
+                can.Notifier(bus, [reader], loop=loop) as notifier,
+            ):
+                bus.inject(first)
+                bus.inject(failure)
+                bus.inject(following)
+                self.assertIs(await asyncio.wait_for(reader.get_message(), 1), first)
+                with self.assertRaises(can.CanOperationError) as caught:
+                    await asyncio.wait_for(anext(reader), 1)
+                self.assertIs(caught.exception, failure)
+                await asyncio.sleep(0.05)
+                self.assertTrue(reader.buffer.empty())
+                self.assertIs(notifier.exception, failure)
+            self.assertEqual(loop_errors, [])
+
+        asyncio.run(run_it())
+
+    def test_unhandled_receive_error_reaches_loop(self):
+        async def run_it():
+            loop = asyncio.get_running_loop()
+            if not isinstance(loop, asyncio.SelectorEventLoop):
+                self.skipTest("requires a selectable file-descriptor event loop")
+            failed = loop.create_future()
+            loop.set_exception_handler(
+                lambda _loop, context: failed.set_result(context)
+            )
+            failure = can.CanOperationError("interface disconnected")
+            with ReadableBus() as bus, can.Notifier(bus, [], loop=loop) as notifier:
+                bus.inject(failure)
+                context = await asyncio.wait_for(failed, 1)
+                self.assertIs(context["exception"], failure)
+                self.assertIs(notifier.exception, failure)
+
+        asyncio.run(run_it())
+
     def test_queued_message_is_not_delivered_after_stop(self):
         async def run_it():
             loop = asyncio.get_running_loop()
