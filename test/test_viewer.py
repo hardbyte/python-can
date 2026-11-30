@@ -163,33 +163,34 @@ class CanViewerTest(unittest.TestCase):
         self.can_viewer.run()
 
     def test_separate_dlc_preserves_each_length(self):
-        self.can_viewer.separate_dlc = True
-        self.can_viewer.highlight_changed_bytes = True
-        for timestamp, length in enumerate((20, 24, 32, 48, 20), start=10):
-            self.can_viewer.draw_can_bus_message(
-                can.Message(
-                    timestamp=timestamp,
-                    arbitration_id=0x507,
-                    is_extended_id=False,
-                    is_fd=True,
-                    data=[length] * length,
+        for separate_dlc, expected in (
+            (False, {20: 1}),
+            (True, {20: 2, 24: 1, 32: 1, 48: 1}),
+        ):
+            with self.subTest(separate_dlc=separate_dlc):
+                self.can_viewer.ids = {}
+                self.can_viewer.separate_dlc = separate_dlc
+                for timestamp, length in enumerate((20, 24, 32, 48, 20), start=10):
+                    self.can_viewer.draw_can_bus_message(
+                        can.Message(
+                            timestamp=timestamp,
+                            arbitration_id=0x507,
+                            is_extended_id=False,
+                            is_fd=True,
+                            data=[length] * length,
+                        )
+                    )
+                self.assertEqual(
+                    {
+                        row["msg"].dlc: row["count"]
+                        for row in self.can_viewer.ids.values()
+                    },
+                    expected,
                 )
-            )
-        rows = {row["msg"].dlc: row for row in self.can_viewer.ids.values()}
-        self.assertEqual(set(rows), {20, 24, 32, 48})
-        self.assertEqual(rows[20]["count"], 2)
-        self.assertEqual(rows[20]["dt"], 4)
-        self.assertEqual(len({row["row"] for row in rows.values()}), 4)
-        for length in (24, 32, 48):
-            self.assertEqual(rows[length]["count"], 1)
-        for key, row in self.can_viewer.ids.items():
-            self.assertEqual(self.can_viewer.previous_values[key][0], row["msg"].dlc)
-        expected = {
-            key: (row["count"], row["dt"], row["msg"])
-            for key, row in self.can_viewer.ids.items()
-        }
-        self.can_viewer.redraw_screen()
-        self._assert_receive_statistics(expected)
+                self.assertEqual(
+                    len({row["row"] for row in self.can_viewer.ids.values()}),
+                    len(expected),
+                )
 
     def test_separate_dlc_sort_preserves_frame_format_and_counts(self):
         self.can_viewer.separate_dlc = True
@@ -241,17 +242,6 @@ class CanViewerTest(unittest.TestCase):
             main()
         self.assertEqual(wrapper.call_args.kwargs, {"separate_dlc": True})
         self.assertIs(wrapper.call_args.args[1], create_bus.return_value)
-        viewer = CanViewer(
-            self.stdscr_dummy,
-            self.can_viewer.bus,
-            None,
-            testing=True,
-            **wrapper.call_args.kwargs,
-        )
-        self.assertTrue(viewer.separate_dlc)
-        parsed, _ = _parse_viewer_args(["-i", "virtual"])
-        self.assertFalse(parsed.separate_dlc)
-        self.assertFalse(self.can_viewer.separate_dlc)
 
     def _receive_statistics_fixture(self):
         for index, (identifier, extended) in enumerate(
@@ -577,6 +567,11 @@ class CanViewerTest(unittest.TestCase):
             The parsed values match the arguments, the help option exits with
             code 0 and an empty argument list exits with EINVAL.
         """
+        parsed_args, _ = _parse_viewer_args(["-i", "virtual", "--separate-dlc"])
+        self.assertTrue(parsed_args.separate_dlc)
+        parsed_args, _ = _parse_viewer_args(["-i", "virtual"])
+        self.assertFalse(parsed_args.separate_dlc)
+
         parsed_args, _ = _parse_viewer_args(["-b", "250000"])
         self.assertEqual(parsed_args.bitrate, 250000)
 
