@@ -149,6 +149,31 @@ class EtasBusTest(unittest.TestCase):
             [(0x123, 0x7FF, 0, selfreception | extended)],
         )
 
+    def test_filter_id_bits_outside_mask_are_ignored(self):
+        """
+        Test Scope:
+            A standard-ID filter whose can_id has bits outside can_mask and
+            above the 11-bit identifier range installs a BOA filter whose
+            frameIDValue holds only the bits covered by can_mask.
+        Preconditions:
+            An EtasBus created with the filter can_id=0x18FF0123,
+            can_mask=0x7FF, "extended": False.
+        Events:
+            The constructor installs the filter.
+        Evaluate:
+            The installed frameIDValue is 0x123 and has no bits above the
+            11-bit range, which BOA documents as a filter that passes no frames.
+        """
+        selfreception = self.etas.OCI_CAN_MSG_FLAG_SELFRECEPTION
+        extended = self.etas.OCI_CAN_MSG_FLAG_EXTENDED
+        self._bus(
+            can_filters=[{"can_id": 0x18FF0123, "can_mask": 0x7FF, "extended": False}]
+        )
+        self.assertEqual(
+            self.installed,
+            [(0x123, 0x7FF, 0, selfreception | extended)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
