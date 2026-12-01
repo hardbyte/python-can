@@ -535,6 +535,64 @@ class SocketCANTest(unittest.TestCase):
         self.assertEqual(ctx.exception.error_code, errno.ENETDOWN)
         self.assertEqual(bus.socket.send.call_count, 1)
 
+    def test_init_ignores_so_timestampns_oserror(self):
+        """SocketcanBus.__init__ tolerates ENOPROTOOPT on SO_TIMESTAMPNS."""
+        mock_socket = Mock()
+        mock_socket.fileno.return_value = 3
+
+        def setsockopt_side_effect(level, optname, value):
+            if level == socket.SOL_SOCKET and optname == SO_TIMESTAMPNS:
+                raise OSError(errno.ENOPROTOOPT, "Protocol not available")
+
+        mock_socket.setsockopt.side_effect = setsockopt_side_effect
+        mock_epoll = Mock()
+        mock_epoll.closed = False
+
+        with (
+            patch(
+                "can.interfaces.socketcan.socketcan.create_socket",
+                return_value=mock_socket,
+            ),
+            patch("can.interfaces.socketcan.socketcan.bind_socket"),
+            patch(
+                "can.interfaces.socketcan.socketcan.select.epoll",
+                create=True,
+                return_value=mock_epoll,
+            ),
+            patch(
+                "can.interfaces.socketcan.socketcan.select.EPOLLIN",
+                1,
+                create=True,
+            ),
+            patch(
+                "can.interfaces.socketcan.socketcan.select.EPOLLOUT",
+                4,
+                create=True,
+            ),
+        ):
+            bus = SocketcanBus(channel="vcan0")
+            bus.shutdown()
+
+    def test_capture_message_without_ancillary_data(self):
+        """capture_message falls back to time.time() if ancillary_data is empty."""
+        expected = can.Message(
+            timestamp=1_700_000_000.5,
+            arbitration_id=0x123,
+            is_extended_id=False,
+            data=[1, 2, 3],
+        )
+        sock = Mock()
+        sock.recvmsg.return_value = (build_can_frame(expected), [], 0, ("vcan0",))
+
+        with patch(
+            "can.interfaces.socketcan.socketcan.time.time",
+            return_value=1_700_000_000.5,
+        ):
+            received = capture_message(sock)
+
+        self.assertIsNotNone(received)
+        self.assertTrue(received.equals(expected), f"{received!r} != {expected!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
