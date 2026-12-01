@@ -635,18 +635,21 @@ def capture_message(sock: socket.socket, get_channel: bool = False) -> Message |
     can_id, can_dlc, flags, data = dissect_can_frame(cf)
 
     # Fetching the timestamp
-    assert len(ancillary_data) == 1, "only requested a single extra field"
-    cmsg_level, cmsg_type, cmsg_data = ancillary_data[0]
-    assert (
-        cmsg_level == socket.SOL_SOCKET and cmsg_type == constants.SO_TIMESTAMPNS
-    ), "received control message type that was not requested"
-    # see https://man7.org/linux/man-pages/man3/timespec.3.html -> struct timespec for details
-    seconds, nanoseconds = RECEIVED_TIMESTAMP_STRUCT.unpack_from(cmsg_data)
-    if nanoseconds >= 1e9:
-        raise can.CanOperationError(
-            f"Timestamp nanoseconds field was out of range: {nanoseconds} not less than 1e9"
-        )
-    timestamp = seconds + nanoseconds * 1e-9
+    if ancillary_data:
+        assert len(ancillary_data) == 1, "only requested a single extra field"
+        cmsg_level, cmsg_type, cmsg_data = ancillary_data[0]
+        assert (
+            cmsg_level == socket.SOL_SOCKET and cmsg_type == constants.SO_TIMESTAMPNS
+        ), "received control message type that was not requested"
+        # see https://man7.org/linux/man-pages/man3/timespec.3.html -> struct timespec for details
+        seconds, nanoseconds = RECEIVED_TIMESTAMP_STRUCT.unpack_from(cmsg_data)
+        if nanoseconds >= 1e9:
+            raise can.CanOperationError(
+                f"Timestamp nanoseconds field was out of range: {nanoseconds} not less than 1e9"
+            )
+        timestamp = seconds + nanoseconds * 1e-9
+    else:
+        timestamp = time.time()
 
     # EXT, RTR, ERR flags -> boolean attributes
     #   /* special address description flags for the CAN_ID */
@@ -711,8 +714,9 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         but no exception will be thrown. This includes enabling:
 
             - that own messages should be received,
-            - CAN-FD frames and
-            - error frames.
+            - CAN-FD frames,
+            - error frames and
+            - nanosecond timestamping.
 
         :param channel:
             The can interface name with which to create this bus.
@@ -783,12 +787,11 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
             except OSError as error:
                 log.error("Could not enable error frames (%s)", error)
 
-        # enable nanosecond resolution timestamping
-        # we can always do this since
-        #  1) it is guaranteed to be at least as precise as without
-        #  2) it is available since Linux 2.6.22, and CAN support was only added afterward
-        #     so this is always supported by the kernel
-        self.socket.setsockopt(socket.SOL_SOCKET, constants.SO_TIMESTAMPNS, 1)
+        # enable nanosecond resolution timestamping when supported by the environment
+        try:
+            self.socket.setsockopt(socket.SOL_SOCKET, constants.SO_TIMESTAMPNS, 1)
+        except OSError as error:
+            log.error("Could not enable nanosecond timestamping (%s)", error)
 
         # Create epoll instance and register socket for read and write events
         self._epoll = select.epoll()
