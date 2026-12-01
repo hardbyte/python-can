@@ -5,6 +5,7 @@ This module tests two buses attached to each other.
 """
 
 import random
+import socket
 import unittest
 from multiprocessing.dummy import Pool as ThreadPool
 from time import sleep, time
@@ -310,6 +311,17 @@ class BasicTestUdpMulticastBusIPv4(Back2BackTestCase):
     def test_unique_message_instances(self):
         with self.assertRaises(CanInterfaceNotImplementedError):
             super().test_unique_message_instances()
+
+    def test_malformed_datagram_is_dropped(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.sendto(b"\x00", (self.CHANNEL_2, 43113))
+            sender_port = sock.getsockname()[1]
+        msg = can.Message(arbitration_id=0x42)
+        self.bus1.send(msg)
+
+        with self.assertLogs("can.interfaces.udp_multicast.bus", "WARNING") as logs:
+            self._check_received_message(self.bus2.recv(self.TIMEOUT), msg)
+        self.assertIn(f", {sender_port})", logs.output[0])
 
 
 @unittest.skipUnless(

@@ -136,7 +136,7 @@ class UdpMulticastBus(BusABC):
             can_message = unpack_message(
                 data, replace={"timestamp": timestamp}, check=True
             )
-        except Exception as exception:
+        except Exception as exception:  # noqa: BLE001
             # A datagram that does not decode to a valid message is bad input from the
             # sender, not a fault of this bus or its socket: log it, drop it and keep
             # receiving instead of letting a single malformed datagram stop reception.
