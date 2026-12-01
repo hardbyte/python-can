@@ -230,7 +230,7 @@ class EtasBus(can.BusABC):
 
         for i, filter_ in enumerate(filters):
             f = OCI_CANRxFilterEx()
-            f.frameIDValue = filter_["can_id"]
+            f.frameIDValue = filter_["can_id"] & filter_["can_mask"]
             f.frameIDMask = filter_["can_mask"]
             f.tag = 0
             f.flagsValue = 0
