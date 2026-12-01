@@ -1,0 +1,1 @@
+Fixed ``EtasBus`` ignoring ``"extended": False`` in a receive filter, so extended frames whose ID matched ``can_id`` and ``can_mask`` were still received.
