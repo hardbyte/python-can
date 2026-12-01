@@ -131,15 +131,21 @@ class UdpMulticastBus(BusABC):
         if not result:
             return None, False
 
-        data, _, timestamp = result
+        data, sender_address, timestamp = result
         try:
             can_message = unpack_message(
                 data, replace={"timestamp": timestamp}, check=True
             )
-        except Exception as exception:
-            raise can.CanOperationError(
-                "could not unpack received message"
-            ) from exception
+        except Exception as exception:  # noqa: BLE001
+            # A datagram that does not decode to a valid message is bad input from the
+            # sender, not a fault of this bus or its socket: log it, drop it and keep
+            # receiving instead of letting a single malformed datagram stop reception.
+            log.warning(
+                "could not unpack received message from %s: %s",
+                sender_address,
+                exception,
+            )
+            return None, False
 
         if self._can_protocol is not CanProtocol.CAN_FD and can_message.is_fd:
             return None, False
