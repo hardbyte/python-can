@@ -240,9 +240,10 @@ class EtasBus(can.BusABC):
             else:
                 # enable the SR bit in the mask. since the bit is 0 in flagsValue -> do not self-receive
                 f.flagsMask = OCI_CAN_MSG_FLAG_SELFRECEPTION
-            if filter_.get("extended"):
-                f.flagsValue |= OCI_CAN_MSG_FLAG_EXTENDED
+            if "extended" in filter_:
                 f.flagsMask |= OCI_CAN_MSG_FLAG_EXTENDED
+                if filter_["extended"]:
+                    f.flagsValue |= OCI_CAN_MSG_FLAG_EXTENDED
             self._oci_filters[i] = ctypes.pointer(f)
 
         OCI_AddCANFrameFilterEx(self.rxQueue, self._oci_filters, len(self._oci_filters))

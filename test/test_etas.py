@@ -128,6 +128,27 @@ class EtasBusTest(unittest.TestCase):
             [(0x456, 0x7FF, 0, self.etas.OCI_CAN_MSG_FLAG_SELFRECEPTION)],
         )
 
+    def test_extended_false_filter_rejects_extended_frames(self):
+        """
+        Test Scope:
+            A filter with "extended": False installs a BOA filter that
+            requires the extended flag to be clear.
+        Preconditions:
+            An EtasBus created with a standard-ID filter that sets "extended": False.
+        Events:
+            The constructor installs the filter.
+        Evaluate:
+            The extended flag is in flagsMask and not in flagsValue, so the
+            controller drops extended frames whose ID matches can_id and can_mask.
+        """
+        selfreception = self.etas.OCI_CAN_MSG_FLAG_SELFRECEPTION
+        extended = self.etas.OCI_CAN_MSG_FLAG_EXTENDED
+        self._bus(can_filters=[{"can_id": 0x123, "can_mask": 0x7FF, "extended": False}])
+        self.assertEqual(
+            self.installed,
+            [(0x123, 0x7FF, 0, selfreception | extended)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
