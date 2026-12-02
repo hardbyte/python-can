@@ -202,7 +202,7 @@ class SerialBus(BusABC):
 
                 # a remote frame carries the requested length in the DLC but
                 # no payload, see send()
-                data = b"" if is_remote_frame or dlc == 0 else self._read_exact(dlc)
+                data = b"" if is_remote_frame else self._read_exact(dlc)
 
                 delimiter_byte = self._read_exact(1)[0]
                 if delimiter_byte == 0xBB:
