@@ -464,6 +464,28 @@ class slcanTestCase(unittest.TestCase):
         msg = self.bus.recv(TIMEOUT)
         self.assertIsNotNone(msg)
 
+    def test_recv_malformed_frame_is_dropped(self):
+        valid = b"t4563112233\r"
+        for malformed in (
+            b"t1238112233445566778\r",  # 15 of 16 data digits
+            b"t12381\r",  # 1 of 16 data digits
+            b"t1238112233\r",  # 3 of 8 data bytes
+            b"T12ABCDEF8AABB\r",  # 2 of 8 data bytes
+            b"d123F1122334455\r",  # 5 of 64 data bytes
+            b"t12G2AA55\r",  # invalid identifier
+            b"t123X\r",  # invalid DLC
+            b"t123\r",  # no DLC
+            b"R12\r",  # cut short inside the identifier
+        ):
+            with self.subTest(malformed=malformed):
+                self.serial.set_input_buffer(malformed + valid)
+                with self.assertLogs("can.interfaces.slcan", "WARNING"):
+                    msg = self.bus.recv(1)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.arbitration_id, 0x456)
+                self.assertEqual(msg.dlc, 3)
+                self.assertSequenceEqual(msg.data, [0x11, 0x22, 0x33])
+
     def test_version(self):
         hw_ver, sw_ver = self.bus.get_version(0)
         self.assertEqual(b"V\r", self.serial.get_output_buffer())
