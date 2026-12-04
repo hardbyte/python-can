@@ -193,6 +193,20 @@ class NotifierTest(unittest.TestCase):
 
 class AsyncNotifierTest(unittest.TestCase):
     def test_receive_error_reaches_buffered_reader_in_order(self):
+        """
+        Test Scope:
+            A bus receive error in an asyncio Notifier.
+        Preconditions:
+            An asyncio Notifier on a bus with an AsyncBufferedReader and a
+            listener whose ``on_error`` raises.
+        Events:
+            The bus yields a message, a receive error and another message.
+        Evaluate:
+            The reader yields the first message and then raises the receive
+            error, receives nothing after it, ``Notifier.exception`` holds the
+            error, and the event loop's exception handler is never called.
+        """
+
         async def run_it():
             loop = asyncio.get_running_loop()
             if not isinstance(loop, asyncio.SelectorEventLoop):
@@ -202,12 +216,14 @@ class AsyncNotifierTest(unittest.TestCase):
                 lambda _loop, context: loop_errors.append(context)
             )
             reader = can.AsyncBufferedReader()
+            broken = ErrorCollector()
+            broken.on_error = lambda exc: {}["handler failed"]
             first = can.Message(arbitration_id=1)
             following = can.Message(arbitration_id=2)
             failure = can.CanOperationError("interface disconnected")
             with (
                 ReadableBus() as bus,
-                can.Notifier(bus, [reader], loop=loop) as notifier,
+                can.Notifier(bus, [reader, broken], loop=loop) as notifier,
             ):
                 bus.inject(first)
                 bus.inject(failure)
