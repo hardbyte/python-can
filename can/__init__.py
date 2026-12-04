@@ -22,6 +22,7 @@ __all__ = [
     "BufferedReader",
     "Bus",
     "BusABC",
+    "BusLoadListener",
     "BusState",
     "CSVReader",
     "CSVWriter",
@@ -57,6 +58,7 @@ __all__ = [
     "bit_timing",
     "broadcastmanager",
     "bus",
+    "bus_load",
     "ctypesutil",
     "detect_available_configs",
     "exceptions",
@@ -88,6 +90,7 @@ from .broadcastmanager import (
     RestartableCyclicTaskABC,
 )
 from .bus import BusABC, BusState, CanProtocol
+from .bus_load import BusLoadListener
 from .exceptions import (
     CanError,
     CanInitializationError,
