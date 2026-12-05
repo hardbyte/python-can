@@ -100,29 +100,7 @@ BusLoadListener
 ---------------
 
 The :class:`~can.BusLoadListener` estimates how busy the bus is from the frames it
-receives, similar to ``canbusload`` from can-utils. The bus load is the share of a
-sliding time window during which frames occupied the bus::
-
-    import time
-
-    import can
-
-    with can.Bus(interface="socketcan", channel="can0") as bus:
-        bus_load = can.BusLoadListener(bitrate=500_000, window=1.0)
-        with can.Notifier(bus, [bus_load]):
-            while True:
-                time.sleep(1)
-                print(f"bus load: {bus_load.get_bus_load():.1f} %")
-
-For CAN FD buses with bitrate switching, pass the data bitrate as well, e.g.
-``can.BusLoadListener(bitrate=500_000, data_bitrate=2_000_000)``, or the
-:class:`~can.BitTimingFd` of the bus as ``timing``.
-
-By default, each frame is counted with an upper bound on its number of stuff bits
-(Davis et al., "Controller Area Network (CAN) schedulability analysis: Refuted,
-revisited and revised", 2007). Real frames usually have fewer, so the result tends
-to be higher than the real bus load. Pass ``bit_stuffing=False`` to leave dynamic
-stuff bits out.
+receives, similar to ``canbusload`` from can-utils.
 
 .. autoclass:: can.BusLoadListener
     :members:

@@ -294,13 +294,17 @@ class BusLoadListener(Listener):
                     "frame or a previous call; the frames of that window have "
                     "already been discarded"
                 )
+            else:
+                # receiving a frame already discards the frames before the window
+                # of the newest frame, so only discard for an explicit timestamp
+                self._discard_before(timestamp - self.window)
             start = timestamp - self.window
-            self._discard_before(start)
-            # frames can arrive slightly out of order, so check both ends
+            # late frames can still be older than the window start; no frame is
+            # newer than timestamp, which is never before the newest frame
             busy_time = sum(
                 duration
                 for frame_timestamp, duration in self._frames
-                if start < frame_timestamp <= timestamp
+                if frame_timestamp > start
             )
         return 100.0 * busy_time / self.window
 

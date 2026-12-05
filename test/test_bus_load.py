@@ -181,10 +181,12 @@ def test_listener_timestamp_must_not_decrease():
     assert listener.get_bus_load(timestamp=10.5) == pytest.approx(
         100 * CLASSIC_8_BYTES_DURATION
     )
+    # a frame between the two calls must not make an earlier window look valid
+    _feed(listener, [10.2], data=bytes(8))
     with pytest.raises(ValueError, match="or a previous call"):
         listener.get_bus_load(timestamp=10.4)
     assert listener.get_bus_load(timestamp=10.5) == pytest.approx(
-        100 * CLASSIC_8_BYTES_DURATION
+        100 * 2 * CLASSIC_8_BYTES_DURATION
     )
 
 
@@ -227,6 +229,11 @@ def test_listener_default_timestamp_advances_while_bus_is_silent():
         assert listener.get_bus_load() == pytest.approx(100 * CLASSIC_8_BYTES_DURATION)
     with mock.patch("can.bus_load.time.monotonic", return_value=1001.6):
         assert listener.get_bus_load() == 0.0
+    # the default window end does not discard frames that an explicit
+    # timestamp at the newest frame still needs
+    assert listener.get_bus_load(timestamp=10.5) == pytest.approx(
+        100 * 2 * CLASSIC_8_BYTES_DURATION
+    )
 
 
 def test_listener_fd_with_data_bitrate():
