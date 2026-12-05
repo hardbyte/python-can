@@ -5,7 +5,11 @@ from typing import Any
 
 import can
 from can.typechecking import CanFilter, TAdditionalCliArgs
-from can.util import _dict2timing, cast_from_string
+from can.util import _dict2timing, cast_from_string, load_config
+
+#: Linux ``CAN_INV_FILTER`` flag in the ``can_id`` of a filter. Only the SocketCAN
+#: kernel interprets it; for every other interface it is an ordinary ``can_id`` bit.
+_CAN_INV_FILTER = 0x20000000
 
 
 def add_bus_arguments(
@@ -199,10 +203,40 @@ def create_bus_from_namespace(
                 config[keyword] = value
 
     try:
+        if any(
+            filt["can_id"] & _CAN_INV_FILTER for filt in config.get("can_filters", ())
+        ):
+            _ignore_inverted_filters(config)
         return can.Bus(**config)
     except Exception as exc:
         err_msg = f"Unable to instantiate bus from arguments {vars(namespace)}."
         raise argparse.ArgumentError(None, err_msg) from exc
+
+
+def _ignore_inverted_filters(config: dict[str, Any]) -> None:
+    """Make inverted CLI filters (``<can_id>~<can_mask>``) harmless on interfaces
+    that cannot honour them.
+
+    The inversion is encoded with ``CAN_INV_FILTER``, which only SocketCAN passes on
+    to the kernel. Everywhere else the filter would be read as a regular
+    ``can_id``/``can_mask`` pair and match only the frame it should exclude. Use a mask
+    of 0 there, so that the filter lets every frame through.
+    """
+    interface = config.get("interface") or load_config(
+        config=config, context=config.get("config_context")
+    ).get("interface")
+    if interface == "socketcan":
+        return
+
+    can.log.warning(
+        "Inverted filters (<can_id>~<can_mask>) are only supported by the "
+        "socketcan interface and are ignored by %s.",
+        interface,
+    )
+    config["can_filters"] = [
+        {**filt, "can_mask": 0} if filt["can_id"] & _CAN_INV_FILTER else filt
+        for filt in config["can_filters"]
+    ]
 
 
 class _CanFilterAction(argparse.Action):
@@ -226,8 +260,8 @@ class _CanFilterAction(argparse.Action):
                 can_mask = int(parts[1], base=16)
             elif "~" in filt:
                 parts = filt.split("~")
-                can_id = int(parts[0], base=16) | 0x20000000  # CAN_INV_FILTER
-                can_mask = int(parts[1], base=16) & 0x20000000  # socket.CAN_ERR_FLAG
+                can_id = int(parts[0], base=16) | _CAN_INV_FILTER
+                can_mask = int(parts[1], base=16) & ~0x20000000  # ~CAN_ERR_FLAG
             else:
                 raise argparse.ArgumentError(self, "Invalid filter argument")
             can_filters.append({"can_id": can_id, "can_mask": can_mask})
