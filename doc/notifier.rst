@@ -118,6 +118,12 @@ For CAN FD buses with bitrate switching, pass the data bitrate as well, e.g.
 ``can.BusLoadListener(bitrate=500_000, data_bitrate=2_000_000)``, or the
 :class:`~can.BitTimingFd` of the bus as ``timing``.
 
+By default, each frame is counted with an upper bound on its number of stuff bits
+(Davis et al., "Controller Area Network (CAN) schedulability analysis: Refuted,
+revisited and revised", 2007). Real frames usually have fewer, so the result tends
+to be higher than the real bus load. Pass ``bit_stuffing=False`` to leave dynamic
+stuff bits out.
+
 .. autoclass:: can.BusLoadListener
     :members:
 

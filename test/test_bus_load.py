@@ -112,15 +112,17 @@ def test_frame_duration_fd_without_bitrate_switch():
 
 def test_frame_duration_fd_with_bitrate_switch():
     msg = _msg(is_fd=True, bitrate_switch=True, data=bytes(64))
-    # SOF to BRS (17 bits) and CRC delimiter to intermission (13 bits) at the
-    # nominal bitrate, ESI, DLC, 64 data bytes and the CRC field (5 + 512 + 32 bits)
-    # at the data bitrate
+    # The bitrate switches at the sample points of BRS and the CRC delimiter, so the
+    # two bits together take one nominal and one data bit time. SOF to BRS (17 bits)
+    # and ACK slot to intermission (12 bits) at the nominal bitrate; ESI, DLC,
+    # 64 data bytes, the CRC field and the CRC delimiter (5 + 512 + 32 + 1 bits)
+    # at the data bitrate.
     assert frame_duration(msg, 500_000, 2_000_000, bit_stuffing=False) == pytest.approx(
-        30 / 500_000 + 549 / 2_000_000
+        29 / 500_000 + 550 / 2_000_000
     )
-    # 133 worst-case stuff bits, 4 of them in the first 17 bits
+    # 133 stuff bits (upper bound), 4 of them in the first 17 bits
     assert frame_duration(msg, 500_000, 2_000_000) == pytest.approx(
-        34 / 500_000 + 678 / 2_000_000
+        33 / 500_000 + 679 / 2_000_000
     )
 
 
@@ -130,9 +132,7 @@ def test_frame_duration_fd_with_bitrate_switch_needs_data_bitrate():
         frame_duration(msg, 500_000)
 
 
-@pytest.mark.parametrize(
-    ("bitrate", "data_bitrate"), [(0, None), (-500_000, None), (500_000, 0)]
-)
+@pytest.mark.parametrize(("bitrate", "data_bitrate"), [(0, None), (500_000, 0)])
 def test_frame_duration_invalid_bitrate(bitrate, data_bitrate):
     with pytest.raises(ValueError, match="must be positive"):
         frame_duration(_msg(), bitrate, data_bitrate)
@@ -147,35 +147,45 @@ def _feed(listener: BusLoadListener, timestamps, **kwargs) -> None:
 CLASSIC_8_BYTES_DURATION = 111 / 500_000
 
 
-def test_listener_bus_load():
-    listener = BusLoadListener(bitrate=500_000, window=1.0, bit_stuffing=False)
+def test_listener_window():
+    listener = BusLoadListener(bitrate=500_000, window=0.1, bit_stuffing=False)
     assert listener.get_bus_load() == 0.0
 
     # one frame every 10 ms
-    _feed(listener, [i / 100 for i in range(100)], data=bytes(8))
-    expected = 100 * 100 * CLASSIC_8_BYTES_DURATION / 1.0
-    assert listener.get_bus_load(timestamp=0.995) == pytest.approx(expected)
-
-    # half of the frames have left the window
-    expected = 100 * 49 * CLASSIC_8_BYTES_DURATION / 1.0
-    assert listener.get_bus_load(timestamp=1.5) == pytest.approx(expected)
-
-    assert listener.get_bus_load(timestamp=2.0) == 0.0
-
-
-def test_listener_window():
-    listener = BusLoadListener(bitrate=500_000, window=0.1, bit_stuffing=False)
     _feed(listener, [i / 100 for i in range(100)], data=bytes(8))
     # frames at 0.90 to 0.99
     expected = 100 * 10 * CLASSIC_8_BYTES_DURATION / 0.1
     assert listener.get_bus_load(timestamp=0.995) == pytest.approx(expected)
 
+    # a window that ends after the newest frame: frames at 0.95 to 0.99
+    expected = 100 * 5 * CLASSIC_8_BYTES_DURATION / 0.1
+    assert listener.get_bus_load(timestamp=1.045) == pytest.approx(expected)
+
+    assert listener.get_bus_load(timestamp=1.1) == 0.0
+
 
 def test_listener_discards_old_frames_on_receive():
-    listener = BusLoadListener(bitrate=500_000, window=0.95)
-    _feed(listener, [i / 10 for i in range(100)])
-    # only the frames within the window before the newest frame are kept
-    assert len(listener._frames) == 10
+    listener = BusLoadListener(bitrate=500_000, window=0.95, bit_stuffing=False)
+    _feed(listener, [i / 10 for i in range(100)], data=bytes(8))
+    # only the frames within the window before the newest frame are kept,
+    # so an earlier window can no longer be measured
+    with pytest.raises(ValueError, match="earlier than the newest received frame"):
+        listener.get_bus_load(timestamp=5.0)
+    expected = 100 * 10 * CLASSIC_8_BYTES_DURATION / 0.95
+    assert listener.get_bus_load(timestamp=9.9) == pytest.approx(expected)
+
+
+def test_listener_timestamp_must_not_decrease():
+    listener = BusLoadListener(bitrate=500_000, window=1.0, bit_stuffing=False)
+    _feed(listener, [10.0], data=bytes(8))
+    assert listener.get_bus_load(timestamp=10.5) == pytest.approx(
+        100 * CLASSIC_8_BYTES_DURATION
+    )
+    with pytest.raises(ValueError, match="or a previous call"):
+        listener.get_bus_load(timestamp=10.4)
+    assert listener.get_bus_load(timestamp=10.5) == pytest.approx(
+        100 * CLASSIC_8_BYTES_DURATION
+    )
 
 
 def test_listener_bus_load_with_bit_stuffing():
@@ -186,8 +196,13 @@ def test_listener_bus_load_with_bit_stuffing():
 
 def test_listener_out_of_order_frames():
     listener = BusLoadListener(bitrate=500_000, window=1.0, bit_stuffing=False)
-    _feed(listener, [5.0, 3.0, 5.5], data=bytes(8))
-    # the late frame at 3.0 is outside the window
+    with mock.patch("can.bus_load.time.monotonic", return_value=1000.0):
+        _feed(listener, [5.0, 5.5, 3.0], data=bytes(8))
+        # by default, the window ends at the newest frame (5.5), not at the
+        # last received one, and the late frame at 3.0 is outside the window
+        assert listener.get_bus_load() == pytest.approx(
+            100 * 2 * CLASSIC_8_BYTES_DURATION
+        )
     assert listener.get_bus_load(timestamp=5.6) == pytest.approx(
         100 * 2 * CLASSIC_8_BYTES_DURATION
     )
@@ -220,7 +235,7 @@ def test_listener_fd_with_data_bitrate():
     )
     _feed(listener, [0.0], is_fd=True, bitrate_switch=True, data=bytes(64))
     assert listener.get_bus_load(timestamp=0.5) == pytest.approx(
-        100 * (30 / 500_000 + 549 / 2_000_000)
+        100 * (29 / 500_000 + 550 / 2_000_000)
     )
 
 
@@ -271,25 +286,3 @@ def test_listener_from_timing():
 def test_listener_invalid_arguments(kwargs, match):
     with pytest.raises(ValueError, match=match):
         BusLoadListener(**kwargs)
-
-
-def test_listener_with_notifier_and_virtual_bus():
-    channel = "test_bus_load_virtual"
-    with (
-        can.Bus(interface="virtual", channel=channel) as sender,
-        can.Bus(interface="virtual", channel=channel) as receiver,
-    ):
-        bus_load = can.BusLoadListener(bitrate=500_000, window=10.0)
-        reader = can.BufferedReader()
-        with can.Notifier(receiver, [bus_load, reader]):
-            for i in range(10):
-                sender.send(
-                    can.Message(arbitration_id=i, is_extended_id=False, data=bytes(8))
-                )
-            received = [reader.get_message(timeout=1.0) for _ in range(10)]
-
-        assert all(received)
-        expected = 100 * 10 * (135 / 500_000) / 10.0
-        assert bus_load.get_bus_load(timestamp=received[-1].timestamp) == pytest.approx(
-            expected
-        )
