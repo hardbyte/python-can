@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from can.interfaces.socketcan.socketcan import bind_socket
 from can.interfaces.socketcan.utils import error_code_to_str, find_available_interfaces
 
 from .config import IS_LINUX, TEST_INTERFACE_SOCKETCAN
@@ -64,3 +65,31 @@ class TestSocketCanHelpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBindSocket(unittest.TestCase):
+    def test_bind_socket_adds_context_to_oserror(self):
+        """An OSError from bind() should name the channel that failed."""
+        sock = mock.Mock()
+        sock.bind.side_effect = OSError(19, "No such device")
+
+        with self.assertRaises(OSError) as context:
+            bind_socket(sock, "vcan42")
+
+        sock.bind.assert_called_once_with(("vcan42",))
+        notes = getattr(context.exception, "__notes__", [])
+        self.assertTrue(
+            any("vcan42" in note for note in notes),
+            f"expected the channel in {notes!r}",
+        )
+
+    def test_bind_socket_keeps_original_error(self):
+        """The raised exception should stay an OSError with its original args."""
+        sock = mock.Mock()
+        sock.bind.side_effect = OSError(19, "No such device")
+
+        with self.assertRaises(OSError) as context:
+            bind_socket(sock, "can0")
+
+        self.assertEqual(context.exception.errno, 19)
+        self.assertEqual(context.exception.strerror, "No such device")

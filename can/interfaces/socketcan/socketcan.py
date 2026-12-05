@@ -603,7 +603,12 @@ def bind_socket(sock: socket.socket, channel: str = "can0") -> None:
         If the specified interface isn't found.
     """
     log.debug("Binding socket to channel=%s", channel)
-    sock.bind((channel,))
+    try:
+        sock.bind((channel,))
+    except OSError as exc:
+        exc.add_note(f"Failed to bind SocketCAN socket to channel {channel!r}.")
+        log.exception("Error binding SocketCAN socket to channel %r", channel)
+        raise
     log.debug("Bound socket.")
 
 

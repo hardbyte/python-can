@@ -1,0 +1,1 @@
+SocketCAN sockets now add the channel name to the `OSError` raised when binding fails, so it can be identified when several buses are in use.
