@@ -211,6 +211,60 @@ def test_from_sample_point():
     assert 69 < fd_timing.data_sample_point < 71
 
 
+def test_from_sample_point_wider_controller_ranges():
+    # The ISO 11898-1 minimum ranges are the default, which hides valid timings for a
+    # controller whose registers reach further. STM32G431 FDCAN: 160 MHz clock, brp <= 512,
+    # tseg1 <= 256. The only solution for 250 kbit/s at 87.5% is brp=40, tseg1=13, tseg2=2,
+    # and the strict brp limit of 32 rejected it before the ranges were configurable (#2083).
+    timing = can.BitTiming.from_sample_point(
+        f_clock=160_000_000,
+        bitrate=250_000,
+        sample_point=87.5,
+        tseg1_max=256,
+        tseg2_max=256,
+        brp_max=512,
+    )
+    assert timing.brp == 40
+    assert timing.tseg1 == 13
+    assert timing.tseg2 == 2
+    assert timing.nbt == 16
+    assert timing.bitrate == 250_000
+    assert timing.sample_point == 87.5
+
+
+def test_from_sample_point_keeps_default_ranges():
+    # The parameters default to the minimum ranges, so the same clock still raises for a
+    # caller that does not widen them (#2083).
+    with pytest.raises(ValueError, match="No suitable bit timings found"):
+        can.BitTiming.from_sample_point(
+            f_clock=160_000_000, bitrate=250_000, sample_point=87.5
+        )
+
+
+def test_iterate_from_sample_point_wider_brp():
+    solutions = list(
+        can.BitTiming.iterate_from_sample_point(
+            f_clock=160_000_000,
+            bitrate=250_000,
+            sample_point=87.5,
+            tseg1_max=256,
+            tseg2_max=256,
+            brp_max=512,
+        )
+    )
+    assert any(bt.brp == 40 and bt.tseg1 == 13 and bt.tseg2 == 2 for bt in solutions)
+
+
+@pytest.mark.parametrize("ranges", [{"tseg1_max": 1}, {"tseg2_max": 1}, {"brp_max": 0}])
+def test_from_sample_point_rejects_impossible_ranges(ranges):
+    # A limit below the smallest legal register value can never accept a timing, so the
+    # arguments are refused instead of silently returning "no suitable bit timings" (#2083).
+    with pytest.raises(ValueError):
+        can.BitTiming.from_sample_point(
+            f_clock=16_000_000, bitrate=500_000, sample_point=75.0, **ranges
+        )
+
+
 def test_iterate_from_sample_point():
     for sp in range(50, 100):
         solutions = list(
