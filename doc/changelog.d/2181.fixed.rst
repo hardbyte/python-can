@@ -1,0 +1,1 @@
+Fixed the ``<can_id>~<can_mask>`` filter syntax of ``can.logger``, ``can.viewer`` and ``can.cli.add_bus_arguments`` dropping the mask, so an inverted filter blocked every frame on SocketCAN. The mask now keeps all bits except ``CAN_ERR_FLAG``, as in ``candump``. Other interfaces cannot invert a filter and ignore it with a warning, as before.
