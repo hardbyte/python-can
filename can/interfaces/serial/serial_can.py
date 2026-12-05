@@ -161,6 +161,15 @@ class SerialBus(BusABC):
         except serial.SerialTimeoutException as error:
             raise CanTimeoutError() from error
 
+    def _read_exact(self, size: int) -> bytes:
+        data = cast("bytes", self._ser.read(size))
+        if len(data) != size:
+            raise CanOperationError(
+                f"serial read timed out in the middle of a frame "
+                f"(expected {size} bytes, got {len(data)})"
+            )
+        return data
+
     def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
         """
         Read a message from the serial device.
@@ -176,14 +185,12 @@ class SerialBus(BusABC):
         try:
             rx_byte = self._ser.read()
             if rx_byte and ord(rx_byte) == 0xAA:
-                s = self._ser.read(4)
-                timestamp = struct.unpack("<I", s)[0]
-                dlc = ord(self._ser.read())
+                timestamp = struct.unpack("<I", self._read_exact(4))[0]
+                dlc = self._read_exact(1)[0]
                 if dlc > 8:
                     raise ValueError("received DLC may not exceed 8 bytes")
 
-                s = self._ser.read(4)
-                arbitration_id = struct.unpack("<I", s)[0]
+                arbitration_id = struct.unpack("<I", self._read_exact(4))[0]
                 is_extended_id = bool(arbitration_id & CAN_EFF_FLAG)
                 is_error_frame = bool(arbitration_id & CAN_ERR_FLAG)
                 is_remote_frame = bool(arbitration_id & CAN_RTR_FLAG)
@@ -195,9 +202,9 @@ class SerialBus(BusABC):
 
                 # a remote frame carries the requested length in the DLC but
                 # no payload, see send()
-                data = b"" if is_remote_frame else self._ser.read(dlc)
+                data = b"" if is_remote_frame else self._read_exact(dlc)
 
-                delimiter_byte = ord(self._ser.read())
+                delimiter_byte = self._read_exact(1)[0]
                 if delimiter_byte == 0xBB:
                     # received message data okay
                     msg = Message(

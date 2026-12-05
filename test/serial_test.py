@@ -6,8 +6,9 @@ This module is testing the serial interface.
 Copyright: 2017 Boris Wenzlaff
 """
 
+import struct
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import can
 from can.interfaces.serial.serial_can import SerialBus
@@ -217,6 +218,20 @@ class SimpleSerialTest(unittest.TestCase, SimpleSerialTestBase):
     def tearDown(self):
         self.serial_dummy.reset()
 
+    def test_short_payload_with_trailing_delimiter_raises_can_operation_error(self):
+        self.mock_serial.return_value.read = Mock(
+            side_effect=[
+                b"\xaa",
+                bytes(4),
+                b"\x08",
+                struct.pack("<I", 0x123),
+                b"\x01\x02",
+                b"\xbb",
+            ]
+        )
+        with self.assertRaises(can.CanOperationError):
+            self.bus.recv(timeout=0)
+
 
 class SimpleSerialLoopTest(unittest.TestCase, SimpleSerialTestBase):
     def __init__(self, *args, **kwargs):
@@ -228,6 +243,22 @@ class SimpleSerialLoopTest(unittest.TestCase, SimpleSerialTestBase):
 
     def tearDown(self):
         self.bus.shutdown()
+
+    def test_truncated_frame_raises_can_operation_error(self):
+        frame = (
+            b"\xaa"
+            + struct.pack("<I", 0)
+            + bytes([8])
+            + struct.pack("<I", 0x123)
+            + bytes(range(1, 9))
+            + b"\xbb"
+        )
+        for cut in (3, 5, 8, len(frame) - 1):
+            with self.subTest(cut=cut):
+                self.bus._ser.reset_input_buffer()
+                self.bus._ser.write(frame[:cut])
+                with self.assertRaises(can.CanOperationError):
+                    self.bus.recv(timeout=0.05)
 
 
 if __name__ == "__main__":
