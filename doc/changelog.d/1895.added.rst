@@ -1,0 +1,1 @@
+Added ``can.BusLoadListener`` to measure the bus load over a sliding time window, and ``can.bus_load.frame_bit_length()`` and ``can.bus_load.frame_duration()`` to estimate the length of CAN and CAN FD frames on the bus.

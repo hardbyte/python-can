@@ -94,3 +94,19 @@ RedirectReader
 
 .. autoclass:: can.RedirectReader
     :members:
+
+
+BusLoadListener
+---------------
+
+The :class:`~can.BusLoadListener` estimates how busy the bus is from the frames it
+receives, similar to ``canbusload`` from can-utils.
+
+.. autoclass:: can.BusLoadListener
+    :members:
+
+The frame lengths that the listener uses are also available as functions:
+
+.. autofunction:: can.bus_load.frame_bit_length
+
+.. autofunction:: can.bus_load.frame_duration
