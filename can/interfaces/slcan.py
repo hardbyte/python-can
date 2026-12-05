@@ -35,6 +35,20 @@ except ImportError:
     serial = None
 
 
+def _decode_data(string: str, start: int, length: int) -> bytearray:
+    """Decode ``length`` data bytes from the hex digits at ``string[start:]``.
+
+    :raises ValueError:
+        If the digits are not valid hex or fewer than ``length`` bytes are present.
+        :meth:`bytearray.fromhex` skips whitespace, so a line cut short after an
+        even number of digits would otherwise decode to fewer bytes without error.
+    """
+    data = bytearray.fromhex(string[start : start + length * 2])
+    if len(data) != length:
+        raise ValueError(f"expected {length} data bytes, got {len(data)}")
+    return data
+
+
 class slcanBus(BusABC):
     """
     slcan interface
@@ -282,61 +296,68 @@ class slcanBus(BusABC):
         else:
             string = self._read(timeout)
 
-        if not string:
-            pass
-        elif string[0] in (
-            "T",
-            "x",  # x is an alternative extended message identifier for CANDapter
-        ):
-            # extended frame
-            canId = int(string[1:9], 16)
-            dlc = int(string[9])
-            extended = True
-            data = bytearray.fromhex(string[10 : 10 + dlc * 2])
-        elif string[0] == "t":
-            # normal frame
-            canId = int(string[1:4], 16)
-            dlc = int(string[4])
-            data = bytearray.fromhex(string[5 : 5 + dlc * 2])
-        elif string[0] == "r":
-            # remote frame
-            canId = int(string[1:4], 16)
-            dlc = int(string[4])
-            remote = True
-        elif string[0] == "R":
-            # remote extended frame
-            canId = int(string[1:9], 16)
-            dlc = int(string[9])
-            extended = True
-            remote = True
-        elif string[0] == "d":
-            # FD standard frame
-            canId = int(string[1:4], 16)
-            dlc = int(string[4], 16)
-            isFd = True
-            data = bytearray.fromhex(string[5 : 5 + CAN_FD_DLC[dlc] * 2])
-        elif string[0] == "D":
-            # FD extended frame
-            canId = int(string[1:9], 16)
-            dlc = int(string[9], 16)
-            extended = True
-            isFd = True
-            data = bytearray.fromhex(string[10 : 10 + CAN_FD_DLC[dlc] * 2])
-        elif string[0] == "b":
-            # FD with bitrate switch
-            canId = int(string[1:4], 16)
-            dlc = int(string[4], 16)
-            isFd = True
-            fdBrs = True
-            data = bytearray.fromhex(string[5 : 5 + CAN_FD_DLC[dlc] * 2])
-        elif string[0] == "B":
-            # FD extended with bitrate switch
-            canId = int(string[1:9], 16)
-            dlc = int(string[9], 16)
-            extended = True
-            isFd = True
-            fdBrs = True
-            data = bytearray.fromhex(string[10 : 10 + CAN_FD_DLC[dlc] * 2])
+        try:
+            if not string:
+                pass
+            elif string[0] in (
+                "T",
+                "x",  # x is an alternative extended message identifier for CANDapter
+            ):
+                # extended frame
+                canId = int(string[1:9], 16)
+                dlc = int(string[9])
+                extended = True
+                data = _decode_data(string, 10, dlc)
+            elif string[0] == "t":
+                # normal frame
+                canId = int(string[1:4], 16)
+                dlc = int(string[4])
+                data = _decode_data(string, 5, dlc)
+            elif string[0] == "r":
+                # remote frame
+                canId = int(string[1:4], 16)
+                dlc = int(string[4])
+                remote = True
+            elif string[0] == "R":
+                # remote extended frame
+                canId = int(string[1:9], 16)
+                dlc = int(string[9])
+                extended = True
+                remote = True
+            elif string[0] == "d":
+                # FD standard frame
+                canId = int(string[1:4], 16)
+                dlc = int(string[4], 16)
+                isFd = True
+                data = _decode_data(string, 5, CAN_FD_DLC[dlc])
+            elif string[0] == "D":
+                # FD extended frame
+                canId = int(string[1:9], 16)
+                dlc = int(string[9], 16)
+                extended = True
+                isFd = True
+                data = _decode_data(string, 10, CAN_FD_DLC[dlc])
+            elif string[0] == "b":
+                # FD with bitrate switch
+                canId = int(string[1:4], 16)
+                dlc = int(string[4], 16)
+                isFd = True
+                fdBrs = True
+                data = _decode_data(string, 5, CAN_FD_DLC[dlc])
+            elif string[0] == "B":
+                # FD extended with bitrate switch
+                canId = int(string[1:9], 16)
+                dlc = int(string[9], 16)
+                extended = True
+                isFd = True
+                fdBrs = True
+                data = _decode_data(string, 10, CAN_FD_DLC[dlc])
+        except (IndexError, ValueError) as exception:
+            # A frame line that is cut short or contains invalid characters is
+            # corrupted serial input, not a fault of this bus: log it, drop it and
+            # keep receiving instead of letting one bad line stop a Notifier.
+            logger.warning("dropping malformed slcan frame %r: %s", string, exception)
+            return None, False
 
         if canId is not None:
             msg = Message(

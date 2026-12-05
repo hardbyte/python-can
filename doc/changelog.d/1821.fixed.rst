@@ -1,0 +1,1 @@
+``slcanBus`` now logs and drops a received frame line that is cut short or not valid, instead of raising a ``ValueError`` that stopped a ``Notifier``'s receive thread, or returning a message with fewer data bytes than its DLC.
