@@ -1844,6 +1844,7 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
         ]
         actual = self._read_log_file("test_CanMessage.trc")
         self.assertMessagesEqual(actual, expected_messages)
+        self.assertEqual([msg.channel for msg in actual], [1, 0])
 
     @parameterized.expand(
         [
@@ -1869,7 +1870,7 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
                     timestamp=timestamp + start_time,
                     arbitration_id=0x000,
                     is_extended_id=False,
-                    channel=1,
+                    channel=0,
                     dlc=8,
                     data=[0, 0, 0, 0, 0, 0, 0, 0],
                 )
@@ -1882,7 +1883,7 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
                     timestamp=timestamp + start_time,
                     arbitration_id=0x100,
                     is_extended_id=True,
-                    channel=1,
+                    channel=0,
                     dlc=8,
                     data=[0, 0, 0, 0, 0, 0, 0, 0],
                 )
@@ -1896,7 +1897,7 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
                     arbitration_id=0x704,
                     is_extended_id=False,
                     is_remote_frame=True,
-                    channel=1,
+                    channel=0,
                     dlc=1,
                     data=[],
                 )
@@ -1919,6 +1920,10 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
             ]
             actual = self._read_log_file(filename)
             self.assertMessagesEqual(actual, expected_messages)
+            self.assertEqual(
+                [msg.channel for msg in actual],
+                [msg.channel for msg in expected_messages],
+            )
 
     @parameterized.expand(
         [
@@ -1943,6 +1948,26 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
 
         self.assertEqual(msg.dlc, length)
         self.assertEqual(msg.data, payload)
+
+    @parameterized.expand(
+        [
+            ("1.3", "1 0.000 1 Rx 0123 - 1 AA", 0),
+            ("1.3", "1 0.000 3 Rx 0123 - 1 AA", 2),
+            ("1.3", "1 0.000 0 Rx 0123 - 1 AA", None),
+            ("2.1", "1 0.000 DT 1 0123 Rx - 1 AA", 0),
+            ("2.1", "1 0.000 DT 3 0123 Rx - 1 AA", 2),
+            ("2.1", "1 0.000 DT 0 0123 Rx - 1 AA", None),
+        ]
+    )
+    def test_bus_number_to_channel(self, version, line, channel):
+        columns = ";$COLUMNS=N,O,T,B,I,d,R,L,D\n" if version == "2.1" else ""
+        trace = StringIO(
+            f";$FILEVERSION={version}\n;$STARTTIME=44548.0\n{columns}{line}\n"
+        )
+        with can.TRCReader(trace) as reader:
+            (msg,) = list(reader)
+
+        self.assertEqual(msg.channel, channel)
 
     def test_not_supported_version(self):
         with tempfile.NamedTemporaryFile(mode="w") as f:
