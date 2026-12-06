@@ -62,11 +62,6 @@ Download and install the latest driver for your interface:
 On macOS and Cygwin, install ``python-can[pcan]`` to get epoch timestamps,
 see :ref:`PCAN timestamps <pcandoc timestamps>`.
 
-This library can take advantage of the `Python for Windows Extensions
-<https://github.com/mhammond/pywin32>`__ library if installed.
-It will be used to get notified of new messages instead of
-the CPU intensive polling that will otherwise have be used.
-
 IXXAT
 ~~~~~
 

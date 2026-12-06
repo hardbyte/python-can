@@ -57,7 +57,7 @@ repository = "https://github.com/hardbyte/python-can"
 changelog = "https://python-can.readthedocs.io/en/main/changelog.html"
 
 [project.optional-dependencies]
-pywin32 = ["pywin32>=305; platform_system == 'Windows' and platform_python_implementation == 'CPython'"]
+usb2can = ["pywin32>=305; platform_system == 'Windows' and platform_python_implementation == 'CPython'"]
 seeedstudio = ["pyserial>=3.0"]
 serial = ["pyserial~=3.0"]
 neovi = ["filelock", "python-ics>=2.12"]

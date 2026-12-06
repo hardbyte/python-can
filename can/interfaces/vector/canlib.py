@@ -331,8 +331,6 @@ class VectorBus(BusABC):
         if HAS_EVENTS:
             self.event_handle = xlclass.XLhandle()
             self.xldriver.xlSetNotification(self.port_handle, self.event_handle, 1)
-        else:
-            LOG.info("Install pywin32 to avoid polling")
 
         # Calculate time offset for absolute timestamps
         offset = xlclass.XLuint64()
