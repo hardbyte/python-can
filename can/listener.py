@@ -174,7 +174,7 @@ class AsyncBufferedReader(
 
     async def get_message(self) -> Message:
         """
-        Retrieve the latest message when awaited for::
+        Retrieve the oldest queued message (FIFO) when awaited for::
 
             msg = await reader.get_message()
 

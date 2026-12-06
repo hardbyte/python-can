@@ -101,7 +101,11 @@ class CanTimeoutError(CanError, TimeoutError):
 
     Example scenarios:
       - Some message could not be sent after the timeout elapsed
-      - No message was read within the given time
+
+    .. note::
+
+        :meth:`can.BusABC.recv` does not raise this exception when no message
+        arrives in time; it returns ``None`` instead.
     """
 
 
