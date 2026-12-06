@@ -1,6 +1,8 @@
 import argparse
 import errno
+import signal
 import sys
+import threading
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -126,6 +128,14 @@ def main() -> None:
             **additional_config,
         )
 
+    # stop on SIGTERM (e.g. from systemd) like on Ctrl+C, so the log file is completed;
+    # like Python does for SIGINT, leave a SIGTERM handler alone if one was set
+    take_sigterm = (
+        threading.current_thread() is threading.main_thread()
+        and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    )
+    if take_sigterm:
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         while True:
             msg = bus.recv(1)
@@ -134,6 +144,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if take_sigterm:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
         bus.shutdown()
         logger.stop()
 

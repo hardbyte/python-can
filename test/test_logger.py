@@ -7,9 +7,11 @@ This module tests the functions inside of logger.py
 import gzip
 import os
 import runpy
+import signal
 import sys
 import unittest
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from unittest.mock import Mock
 
@@ -186,6 +188,95 @@ class TestLoggerScriptModule(unittest.TestCase):
         can.logger.main()
         self.assertSuccessfullCleanup()
         self.mock_logger_sized.assert_called_once()
+
+    def test_sigterm_stops_logger(self):
+        """
+        Test Scope:
+            Stopping the logger script with SIGTERM, as systemd does.
+        Preconditions:
+            The default SIGTERM disposition, a mocked virtual bus whose recv
+            returns a message and then raises SIGTERM in the process, and a
+            mocked logger.
+        Events:
+            Run the logger script.
+        Evaluate:
+            main() returns, the bus is shut down, the logger is stopped, and
+            the default SIGTERM disposition is restored.
+        """
+
+        def recv(timeout):
+            if self.mock_logger.call_count:
+                # raising SIGTERM with the default disposition would kill pytest
+                self.assertIsNot(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+                signal.raise_signal(signal.SIGTERM)
+            return self.testmsg
+
+        self.mock_virtual_bus.recv = Mock(side_effect=recv)
+        self.addCleanup(
+            signal.signal,
+            signal.SIGTERM,
+            signal.signal(signal.SIGTERM, signal.SIG_DFL),
+        )
+
+        sys.argv = self.baseargs
+        can.logger.main()
+        self.assertSuccessfullCleanup()
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    def test_sigterm_keeps_installed_handler(self):
+        """
+        Test Scope:
+            Running the logger script while a SIGTERM handler is installed.
+        Preconditions:
+            A SIGTERM handler that records its calls, a mocked virtual bus
+            whose recv raises SIGTERM in the process on the first call and
+            KeyboardInterrupt on the second, and a mocked logger.
+        Events:
+            Run the logger script.
+        Evaluate:
+            The installed handler is called once, the bus is shut down, the
+            logger is stopped, and the installed handler is still set.
+        """
+        handled = []
+
+        def handler(signum, frame):
+            handled.append(signum)
+
+        def recv(timeout):
+            if self.mock_virtual_bus.recv.call_count > 1:
+                raise KeyboardInterrupt
+            signal.raise_signal(signal.SIGTERM)
+
+        self.mock_virtual_bus.recv = Mock(side_effect=recv)
+        self.addCleanup(
+            signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, handler)
+        )
+
+        sys.argv = self.baseargs
+        can.logger.main()
+        self.assertEqual(handled, [signal.SIGTERM])
+        self.assertSuccessfullCleanup()
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
+    def test_log_virtual_in_thread(self):
+        """
+        Test Scope:
+            Running the logger script in a thread other than the main thread.
+        Preconditions:
+            A mocked virtual bus whose recv returns a message and then raises
+            KeyboardInterrupt, and a mocked logger.
+        Events:
+            Run the logger script in a new thread.
+        Evaluate:
+            main() raises no exception, the bus is shut down, and the logger
+            is stopped.
+        """
+        self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])
+
+        sys.argv = self.baseargs
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(can.logger.main).result()
+        self.assertSuccessfullCleanup()
 
     def test_parse_logger_args(self):
         args = self.baseargs + [
