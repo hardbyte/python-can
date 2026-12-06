@@ -1,0 +1,1 @@
+Fixed :class:`~can.interfaces.socketcan.SocketcanBus` passing frames that do not match ``can_filters`` when they arrive while the bus is created.

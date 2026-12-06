@@ -31,6 +31,7 @@ from can.interfaces.socketcan.socketcan import (
     BcmMsgHead,
     SocketcanBus,
     bcm_header_factory,
+    bind_socket,
     build_bcm_header,
     build_bcm_transmit_header,
     build_bcm_tx_delete_header,
@@ -395,6 +396,43 @@ class SocketCANTest(unittest.TestCase):
     def test_bus_creation_can_fd(self):
         bus = can.Bus(interface="socketcan", channel="vcan0", fd=True)
         self.assertEqual(bus.protocol, can.CanProtocol.CAN_FD)
+
+    @unittest.skipUnless(TEST_INTERFACE_SOCKETCAN, "Only run when vcan0 is available")
+    def test_can_filters_apply_from_bind(self):
+        """
+        Test Scope:
+            Kernel filtering of frames that arrive while SocketcanBus is created.
+        Preconditions:
+            A sender bus on vcan0. bind_socket is wrapped so that the sender
+            transmits ID 0x88 and then ID 0x7FF right after the receiving
+            socket is bound.
+        Events:
+            Create a bus on vcan0 with can_filters for ID 0x700/0x700, then
+            receive twice with a timeout of 0.1 s.
+        Evaluate:
+            The first recv() returns ID 0x7FF and the second returns None: the
+            non-matching frame sent before it was not queued.
+        """
+        sender = can.Bus(interface="socketcan", channel="vcan0")
+        self.addCleanup(sender.shutdown)
+
+        def bind_then_send(sock, channel):
+            bind_socket(sock, channel)
+            sender.send(can.Message(arbitration_id=0x88, is_extended_id=False))
+            sender.send(can.Message(arbitration_id=0x7FF, is_extended_id=False))
+
+        with patch(
+            "can.interfaces.socketcan.socketcan.bind_socket", side_effect=bind_then_send
+        ):
+            bus = can.Bus(
+                interface="socketcan",
+                channel="vcan0",
+                can_filters=[{"can_id": 0x700, "can_mask": 0x700}],
+            )
+        self.addCleanup(bus.shutdown)
+
+        self.assertEqual(bus.recv(0.1).arbitration_id, 0x7FF)
+        self.assertIsNone(bus.recv(0.1))
 
     @unittest.skipUnless(IS_LINUX and IS_PYPY, "Only test when run on Linux with PyPy")
     def test_pypy_socketcan_support(self):
