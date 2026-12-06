@@ -204,7 +204,7 @@ def create_bus_from_namespace(
 
     try:
         if any(
-            filt["can_id"] & _CAN_INV_FILTER for filt in config.get("can_filters", ())
+            filt["can_id"] & _CAN_INV_FILTER for filt in config.get("can_filters") or ()
         ):
             _ignore_inverted_filters(config)
         return can.Bus(**config)

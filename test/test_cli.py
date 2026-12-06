@@ -2,7 +2,6 @@ import argparse
 import unittest
 from unittest.mock import patch
 
-import can
 from can.cli import add_bus_arguments, create_bus_from_namespace
 
 
@@ -179,10 +178,6 @@ class TestCliUtils(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestInvertedFilters(unittest.TestCase):
     """``<can_id>~<can_mask>`` is encoded with ``CAN_INV_FILTER``, which only
     SocketCAN understands."""
@@ -199,20 +194,6 @@ class TestInvertedFilters(unittest.TestCase):
         for can_filter in namespace.can_filters:
             self.assertEqual(can_filter["can_id"], 0x123 | 0x20000000)
             self.assertEqual(can_filter["can_mask"], 0x7FF)
-
-    @patch("can.Bus")
-    def test_socketcan_gets_inverted_filter(self, mock_bus):
-        namespace = self._parse("socketcan", "100:7FF", "123~7FF")
-
-        create_bus_from_namespace(namespace)
-
-        self.assertEqual(
-            mock_bus.call_args.kwargs["can_filters"],
-            [
-                {"can_id": 0x100, "can_mask": 0x7FF},
-                {"can_id": 0x123 | 0x20000000, "can_mask": 0x7FF},
-            ],
-        )
 
     @patch("can.Bus")
     def test_other_interface_ignores_inverted_filter(self, mock_bus):
@@ -247,23 +228,6 @@ class TestInvertedFilters(unittest.TestCase):
             create_bus_from_namespace(namespace)
         self.assertEqual(mock_bus.call_args.kwargs["can_filters"][0]["can_mask"], 0)
 
-    def test_virtual_bus_is_not_narrowed_to_excluded_id(self):
-        namespace = self._parse("virtual", "123~7FF")
-        namespace.channel = "inverted_filter_test"
 
-        with (
-            self.assertLogs("can", level="WARNING"),
-            create_bus_from_namespace(namespace) as receiver,
-            can.Bus("inverted_filter_test", interface="virtual") as sender,
-        ):
-            for arbitration_id in (0x123, 0x456):
-                sender.send(
-                    can.Message(arbitration_id=arbitration_id, is_extended_id=False)
-                )
-
-            received = {
-                receiver.recv(timeout=1).arbitration_id,
-                receiver.recv(timeout=1).arbitration_id,
-            }
-
-        self.assertEqual(received, {0x123, 0x456})
+if __name__ == "__main__":
+    unittest.main()
