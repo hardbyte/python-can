@@ -1,0 +1,1 @@
+Remove the pywin32 waitable-timer code path of ``can.broadcastmanager.ThreadBasedCyclicSendTask``, which only ran on Windows with Python < 3.11, together with its ``event`` attribute, which is always ``None`` on supported Python versions, and the ``pywin32`` optional extra; the ``usb2can`` interface, the only remaining user of ``pywin32``, gets it from the new ``usb2can`` extra.

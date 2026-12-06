@@ -7,16 +7,12 @@ The main entry point to these classes should be through
 
 import abc
 import logging
-import platform
-import sys
 import threading
 import time
-import warnings
 from collections.abc import Callable, Sequence
 from typing import (
     TYPE_CHECKING,
     Final,
-    cast,
 )
 
 from can import typechecking
@@ -28,59 +24,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("can.bcm")
 NANOSECONDS_IN_SECOND: Final[int] = 1_000_000_000
-
-
-class _Pywin32Event:
-    handle: int
-
-
-class _Pywin32:
-    def __init__(self) -> None:
-        import pywintypes  # noqa: PLC0415 # pylint: disable=import-outside-toplevel,import-error
-        import win32event  # noqa: PLC0415 # pylint: disable=import-outside-toplevel,import-error
-
-        self.pywintypes = pywintypes
-        self.win32event = win32event
-
-    def create_timer(self) -> _Pywin32Event:
-        try:
-            event = self.win32event.CreateWaitableTimerEx(
-                None,
-                None,
-                self.win32event.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                self.win32event.TIMER_ALL_ACCESS,
-            )
-        except (
-            AttributeError,
-            OSError,
-            self.pywintypes.error,  # pylint: disable=no-member
-        ):
-            event = self.win32event.CreateWaitableTimer(None, False, None)
-
-        return cast("_Pywin32Event", event)
-
-    def set_timer(self, event: _Pywin32Event, period_ms: int) -> None:
-        self.win32event.SetWaitableTimer(event.handle, 0, period_ms, None, None, False)
-
-    def stop_timer(self, event: _Pywin32Event) -> None:
-        self.win32event.SetWaitableTimer(event.handle, 0, 0, None, None, False)
-
-    def wait_0(self, event: _Pywin32Event) -> None:
-        self.win32event.WaitForSingleObject(event.handle, 0)
-
-    def wait_inf(self, event: _Pywin32Event) -> None:
-        self.win32event.WaitForSingleObject(
-            event.handle,
-            self.win32event.INFINITE,
-        )
-
-
-PYWIN32: _Pywin32 | None = None
-if sys.platform == "win32" and sys.version_info < (3, 11):
-    try:
-        PYWIN32 = _Pywin32()
-    except ImportError:
-        pass
 
 
 class CyclicTask(abc.ABC):
@@ -305,32 +248,11 @@ class ThreadBasedCyclicSendTask(
 
         self.period_ms = int(round(period * 1000, 0))
 
-        self.event: _Pywin32Event | None = None
-        if PYWIN32:
-            if self.period_ms == 0:
-                # A period of 0 would mean that the timer is signaled only once
-                raise ValueError("The period cannot be smaller than 0.001 (1 ms)")
-            self.event = PYWIN32.create_timer()
-        elif (
-            sys.platform == "win32"
-            and sys.version_info < (3, 11)
-            and platform.python_implementation() == "CPython"
-        ):
-            warnings.warn(
-                f"{self.__class__.__name__} may achieve better timing accuracy "
-                f"if the 'pywin32' package is installed.",
-                RuntimeWarning,
-                stacklevel=1,
-            )
-
         if autostart:
             self.start()
 
     def stop(self) -> None:
         self.stopped = True
-        if self.event and PYWIN32:
-            # Reset and signal any pending wait by setting the timer to 0
-            PYWIN32.stop_timer(self.event)
 
     def start(self) -> None:
         self.stopped = False
@@ -343,18 +265,11 @@ class ThreadBasedCyclicSendTask(
                 time.perf_counter() + self.duration if self.duration else None
             )
 
-            if self.event and PYWIN32:
-                PYWIN32.set_timer(self.event, self.period_ms)
-
             self.thread.start()
 
     def _run(self) -> None:
         msg_index = 0
         msg_due_time_ns = time.perf_counter_ns()
-
-        if self.event and PYWIN32:
-            # Make sure the timer is non-signaled before entering the loop
-            PYWIN32.wait_0(self.event)
 
         while not self.stopped:
             if self.end_time is not None and time.perf_counter() >= self.end_time:
@@ -380,15 +295,11 @@ class ThreadBasedCyclicSendTask(
                     self.stop()
                     break
 
-            if not self.event:
-                msg_due_time_ns += self.period_ns
+            msg_due_time_ns += self.period_ns
 
             msg_index = (msg_index + 1) % len(self.messages)
 
-            if self.event and PYWIN32:
-                PYWIN32.wait_inf(self.event)
-            else:
-                # Compensate for the time it takes to send the message
-                delay_ns = msg_due_time_ns - time.perf_counter_ns()
-                if delay_ns > 0:
-                    time.sleep(delay_ns / NANOSECONDS_IN_SECOND)
+            # Compensate for the time it takes to send the message
+            delay_ns = msg_due_time_ns - time.perf_counter_ns()
+            if delay_ns > 0:
+                time.sleep(delay_ns / NANOSECONDS_IN_SECOND)
