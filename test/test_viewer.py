@@ -666,7 +666,7 @@ class CanViewerTest(unittest.TestCase):
         self.assertIsInstance(parsed_args.can_filters, list)
         self.assertIsInstance(parsed_args.can_filters[0], dict)
         self.assertEqual(parsed_args.can_filters[0]["can_id"], 0x100 | 0x20000000)
-        self.assertEqual(parsed_args.can_filters[0]["can_mask"], 0x7FF & 0x20000000)
+        self.assertEqual(parsed_args.can_filters[0]["can_mask"], 0x7FF)
 
         parsed_args, _ = _parse_viewer_args(["-i", "socketcan"])
         self.assertEqual(parsed_args.interface, "socketcan")

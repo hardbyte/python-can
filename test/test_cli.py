@@ -49,9 +49,7 @@ class TestCliUtils(unittest.TestCase):
         self.assertEqual(parsed_args.test_can_filters[0]["can_id"], 0x100)
         self.assertEqual(parsed_args.test_can_filters[0]["can_mask"], 0x7FF)
         self.assertEqual(parsed_args.test_can_filters[1]["can_id"], 0x200 | 0x20000000)
-        self.assertEqual(
-            parsed_args.test_can_filters[1]["can_mask"], 0x7F0 & 0x20000000
-        )
+        self.assertEqual(parsed_args.test_can_filters[1]["can_mask"], 0x7F0)
         self.assertEqual(parsed_args.test_bus_kwargs["app_name"], "MyApp")
         self.assertEqual(parsed_args.test_bus_kwargs["serial"], 1234)
 
@@ -93,7 +91,7 @@ class TestCliUtils(unittest.TestCase):
         self.assertEqual(parsed_args.can_filters[0]["can_id"], 0x100)
         self.assertEqual(parsed_args.can_filters[0]["can_mask"], 0x7FF)
         self.assertEqual(parsed_args.can_filters[1]["can_id"], 0x200 | 0x20000000)
-        self.assertEqual(parsed_args.can_filters[1]["can_mask"], 0x7F0 & 0x20000000)
+        self.assertEqual(parsed_args.can_filters[1]["can_mask"], 0x7F0)
         self.assertEqual(parsed_args.bus_kwargs["app_name"], "MyApp")
         self.assertEqual(parsed_args.bus_kwargs["serial"], 1234)
 
@@ -178,6 +176,57 @@ class TestCliUtils(unittest.TestCase):
             serial=1234,
             single_handle=True,
         )
+
+
+class TestInvertedFilters(unittest.TestCase):
+    """``<can_id>~<can_mask>`` is encoded with ``CAN_INV_FILTER``, which only
+    SocketCAN understands."""
+
+    @staticmethod
+    def _parse(interface, *filters):
+        parser = argparse.ArgumentParser()
+        add_bus_arguments(parser, filter_arg=True)
+        return parser.parse_args(["-i", interface, "--filter", *filters])
+
+    def test_mask_keeps_all_bits_but_error_flag(self):
+        namespace = self._parse("socketcan", "123~7FF", "123~200007FF")
+
+        for can_filter in namespace.can_filters:
+            self.assertEqual(can_filter["can_id"], 0x123 | 0x20000000)
+            self.assertEqual(can_filter["can_mask"], 0x7FF)
+
+    @patch("can.Bus")
+    def test_other_interface_ignores_inverted_filter(self, mock_bus):
+        namespace = self._parse("virtual", "100:7FF", "123~7FF")
+
+        with self.assertLogs("can", level="WARNING") as logs:
+            create_bus_from_namespace(namespace)
+
+        self.assertIn("only supported by the socketcan interface", logs.output[0])
+        self.assertEqual(
+            mock_bus.call_args.kwargs["can_filters"],
+            [
+                {"can_id": 0x100, "can_mask": 0x7FF},
+                {"can_id": 0x123 | 0x20000000, "can_mask": 0},
+            ],
+        )
+
+    @patch("can.Bus")
+    def test_interface_from_config_is_used(self, mock_bus):
+        namespace = argparse.Namespace(
+            can_filters=[{"can_id": 0x20000123, "can_mask": 0x7FF}]
+        )
+
+        with patch.dict("os.environ", {"CAN_INTERFACE": "socketcan"}):
+            create_bus_from_namespace(namespace)
+        self.assertEqual(mock_bus.call_args.kwargs["can_filters"][0]["can_mask"], 0x7FF)
+
+        with (
+            patch.dict("os.environ", {"CAN_INTERFACE": "virtual"}),
+            self.assertLogs("can", level="WARNING"),
+        ):
+            create_bus_from_namespace(namespace)
+        self.assertEqual(mock_bus.call_args.kwargs["can_filters"][0]["can_mask"], 0)
 
 
 if __name__ == "__main__":
