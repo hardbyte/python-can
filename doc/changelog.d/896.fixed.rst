@@ -1,0 +1,1 @@
+``can.logger`` stops on ``SIGTERM`` (e.g. from ``systemctl stop``) the same way as on Ctrl+C, so the log file is completed instead of left empty or truncated.
