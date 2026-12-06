@@ -797,23 +797,26 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         self._epoll = select.epoll()
         self._epoll.register(self.socket.fileno(), select.EPOLLIN | select.EPOLLOUT)
 
-        try:
-            bind_socket(self.socket, channel)
-            kwargs.update(
-                {
-                    "receive_own_messages": receive_own_messages,
-                    "fd": fd,
-                    "local_loopback": local_loopback,
-                }
-            )
-        except OSError as error:
-            log.error("Could not access SocketCAN device %s (%s)", channel, error)
-            raise
+        kwargs.update(
+            {
+                "receive_own_messages": receive_own_messages,
+                "fd": fd,
+                "local_loopback": local_loopback,
+            }
+        )
+        # apply the filters before binding, so that no unfiltered frames are queued
         super().__init__(
             channel=channel,
             can_filters=can_filters,
             **kwargs,
         )
+
+        try:
+            bind_socket(self.socket, channel)
+        except OSError as error:
+            log.error("Could not access SocketCAN device %s (%s)", channel, error)
+            self.shutdown()
+            raise
 
     def shutdown(self) -> None:
         """Stops all active periodic tasks and closes the socket."""
