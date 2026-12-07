@@ -633,13 +633,21 @@ def test_invalid_bitrate(create) -> None:
             {"data_tseg1": 2, "data_tseg2": 5, "data_sjw": 2},
             "data sample point",
         ),
+        (
+            can.BitTimingFd,
+            _FD_KWARGS,
+            {"nom_brp": 2, "nom_tseg1": 63, "nom_tseg2": 16, "data_sjw": 1},
+            "bit rate switch",
+        ),
     ],
 )
 def test_strict_ranges(cls, base, overrides, match) -> None:
     """
     Test Scope:
         With strict=True, BitTiming and BitTimingFd reject timings outside the
-        minimum configuration ranges of ISO 11898-1 and sample points below 50%.
+        minimum configuration ranges of ISO 11898-1, sample points below 50%,
+        and data phase SJWs too small to correct the phase error the bit rate
+        switch can cause.
     Preconditions:
         A set of constructor arguments that is valid in strict mode.
     Events:
@@ -751,6 +759,44 @@ def test_from_sample_point_prefers_accurate_bitrate() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "f_clock, bitrate, sample_point, expected_sample_point",
+    [
+        # tseg1 limited to 16
+        (160_000_000, 250_000, 87.5, 85.0),
+        # tseg2 limited to 8
+        (8_000_000, 10_000, 60.0, 68.0),
+        # sample point limited to at least 50%
+        (9_000_000, 1_000_000, 50.0, 100 * 5 / 9),
+    ],
+)
+def test_from_sample_point_clamps_segments_to_strict_limits(
+    f_clock: int, bitrate: int, sample_point: float, expected_sample_point: float
+) -> None:
+    """
+    Test Scope:
+        BitTiming.from_sample_point finds timings for bit times whose segments
+        must be limited to the strict ranges and to a sample point of at least
+        50% to approach the requested sample point.
+    Preconditions:
+        None.
+    Events:
+        Request 250 kbit/s at 87.5% from a 160 MHz clock, which needs 20 TQ
+        per bit with brp 32, so tseg1 must be limited to 16.
+        Request 10 kbit/s at 60% from an 8 MHz clock, which needs 25 TQ per bit
+        with brp 32, so tseg2 must be limited to 8.
+        Request 1 Mbit/s at 50% from a 9 MHz clock, which needs 9 TQ per bit,
+        so the sample point must be raised to at least 50%.
+    Evaluate:
+        The timing has the requested bitrate and the expected sample point.
+    """
+    timing = can.BitTiming.from_sample_point(
+        f_clock=f_clock, bitrate=bitrate, sample_point=sample_point
+    )
+    assert timing.bitrate == bitrate
+    assert timing.sample_point == expected_sample_point
+
+
 @pytest.mark.parametrize("sample_point", [100.0, 150.0])
 @pytest.mark.parametrize(
     "create",
@@ -827,14 +873,15 @@ def test_fd_from_sample_point_prefers_accurate_bitrate() -> None:
     """
     Test Scope:
         BitTimingFd.from_sample_point prefers an accurate bitrate over a shared
-        prescaler, and a shared prescaler over a closer sample point.
+        prescaler, and a shared prescaler over separate prescalers whose sample
+        points are at most 1 percentage point closer.
     Preconditions:
         None.
     Events:
         Request 250 kbit/s / 1.212121 Mbit/s from an 80 MHz clock, where only
         separate prescalers give an exact nominal bitrate. Request 125 kbit/s /
-        1 Mbit/s from a 20 MHz clock, where separate prescalers would reach the
-        requested sample points more closely.
+        1 Mbit/s from a 40 MHz clock, where separate prescalers would reach the
+        requested sample points less than 1 percentage point more closely.
     Evaluate:
         The first timing has the exact nominal bitrate. The second timing uses
         the same prescaler for both phases, although an exact candidate with
@@ -850,9 +897,9 @@ def test_fd_from_sample_point_prefers_accurate_bitrate() -> None:
     assert timing.f_clock / (timing.nbt * timing.nom_brp) == 250_000
 
     args = {
-        "f_clock": 20_000_000,
+        "f_clock": 40_000_000,
         "nom_bitrate": 125_000,
-        "nom_sample_point": 75.0,
+        "nom_sample_point": 80.0,
         "data_bitrate": 1_000_000,
         "data_sample_point": 75.0,
     }
@@ -860,7 +907,7 @@ def test_fd_from_sample_point_prefers_accurate_bitrate() -> None:
     assert timing.nom_brp == timing.data_brp
 
     def sample_point_deviation(t: can.BitTimingFd) -> float:
-        return abs(t.nom_sample_point - 75.0) + abs(t.data_sample_point - 75.0)
+        return abs(t.nom_sample_point - 80.0) + abs(t.data_sample_point - 75.0)
 
     assert any(
         c.nom_brp != c.data_brp
@@ -869,3 +916,190 @@ def test_fd_from_sample_point_prefers_accurate_bitrate() -> None:
         and sample_point_deviation(c) < sample_point_deviation(timing)
         for c in can.BitTimingFd.iterate_from_sample_point(**args)
     )
+
+
+@pytest.mark.parametrize(
+    "f_clock, nom_bitrate, nom_sample_point, data_bitrate, data_sample_point, "
+    "expected_data_sample_point",
+    [
+        # a shared prescaler reaches a data sample point of at most 60%
+        (40_000_000, 125_000, 87.5, 2_000_000, 75.0, 75.0),
+        # a shared prescaler reaches a nominal sample point of at most 73.33%,
+        # 73.33% is the best data sample point at 2 Mbit/s
+        (60_000_000, 1_000_000, 75.0, 2_000_000, 75.0, 100 * 11 / 15),
+    ],
+)
+def test_fd_from_sample_point_prefers_close_sample_points(
+    f_clock: int,
+    nom_bitrate: int,
+    nom_sample_point: float,
+    data_bitrate: int,
+    data_sample_point: float,
+    expected_data_sample_point: float,
+) -> None:
+    """
+    Test Scope:
+        BitTimingFd.from_sample_point prefers a timing close to the requested
+        sample points over a shared prescaler.
+    Preconditions:
+        None.
+    Events:
+        Request 125 kbit/s at 87.5% / 2 Mbit/s at 75% from a 40 MHz clock, where
+        a shared prescaler reaches a data sample point of at most 60%.
+        Request 1 Mbit/s at 75% / 2 Mbit/s at 75% from a 60 MHz clock, where
+        a shared prescaler reaches a nominal sample point of at most 73.33%.
+    Evaluate:
+        The timing has the requested nominal sample point exactly and the
+        expected data sample point: 75% for the first request, 73.33% for
+        the second.
+    """
+    timing = can.BitTimingFd.from_sample_point(
+        f_clock=f_clock,
+        nom_bitrate=nom_bitrate,
+        nom_sample_point=nom_sample_point,
+        data_bitrate=data_bitrate,
+        data_sample_point=data_sample_point,
+    )
+    assert timing.nom_sample_point == nom_sample_point
+    assert timing.data_sample_point == expected_data_sample_point
+
+
+def test_fd_from_sample_point_satisfies_bit_rate_switch_condition() -> None:
+    """
+    Test Scope:
+        BitTimingFd.iterate_from_sample_point and BitTimingFd.from_sample_point
+        only return timings whose data phase SJW is large enough to correct the
+        phase error the bit rate switch can cause
+        (data_sjw > nom_brp / data_brp - 1).
+    Preconditions:
+        None.
+    Events:
+        Request 125 kbit/s at 70% / 2 Mbit/s at 70% from a 20 MHz clock, where
+        the timing with both requested sample points exactly (nom_brp 4,
+        data_brp 1, data_sjw 3) violates this condition with equality.
+        Request 20 kbit/s at 60% / 1 Mbit/s at 50% from a 20 MHz clock, where
+        every strict timing violates this condition.
+    Evaluate:
+        The first request yields at least one timing and every yielded timing
+        satisfies this condition. The second request raises a ValueError.
+    """
+    args = {
+        "f_clock": 20_000_000,
+        "nom_bitrate": 125_000,
+        "nom_sample_point": 70.0,
+        "data_bitrate": 2_000_000,
+        "data_sample_point": 70.0,
+    }
+    timings = list(can.BitTimingFd.iterate_from_sample_point(**args))
+    assert timings
+    assert all(t.data_sjw > t.nom_brp / t.data_brp - 1 for t in timings)
+
+    with pytest.raises(ValueError):
+        can.BitTimingFd.from_sample_point(
+            f_clock=20_000_000,
+            nom_bitrate=20_000,
+            nom_sample_point=60.0,
+            data_bitrate=1_000_000,
+            data_sample_point=50.0,
+        )
+
+
+def test_fd_recreate_with_f_clock_satisfies_bit_rate_switch_condition() -> None:
+    """
+    Test Scope:
+        BitTimingFd.recreate_with_f_clock keeps the rescaled data phase SJW large
+        enough to correct the phase error the bit rate switch can cause
+        (data_sjw > nom_brp / data_brp - 1).
+    Preconditions:
+        A 20 MHz timing with 125 kbit/s at 75% / 1 Mbit/s at 70%, nom_brp 2,
+        data_brp 2 and data_sjw 1, which satisfies this condition.
+    Events:
+        Recreate it at 24 MHz, where the new timing has nom_brp 3 and data_brp 1
+        and rescaling data_sjw to the new data bit time alone gives 2.
+    Evaluate:
+        The new timing satisfies this condition, has the same bitrates, and its
+        sample points are within 1 percentage point of the original ones.
+    """
+    timing = can.BitTimingFd(
+        f_clock=20_000_000,
+        nom_brp=2,
+        nom_tseg1=59,
+        nom_tseg2=20,
+        nom_sjw=20,
+        data_brp=2,
+        data_tseg1=6,
+        data_tseg2=3,
+        data_sjw=1,
+    )
+    new_timing = timing.recreate_with_f_clock(24_000_000)
+    assert new_timing.data_sjw > new_timing.nom_brp / new_timing.data_brp - 1
+    assert new_timing.nom_bitrate == timing.nom_bitrate
+    assert new_timing.data_bitrate == timing.data_bitrate
+    assert new_timing.nom_sample_point == pytest.approx(
+        timing.nom_sample_point, abs=1.0
+    )
+    assert new_timing.data_sample_point == pytest.approx(
+        timing.data_sample_point, abs=1.0
+    )
+
+
+@pytest.mark.parametrize(
+    "f_clock, nom_bitrate, nom_sample_point, data_bitrate, data_sample_point, "
+    "expected_nom_sample_point, expected_data_sample_point",
+    [
+        # separate prescalers, nom_tseg2 limited to 16
+        (80_000_000, 50_000, 60.0, 1_000_000, 75.0, 75.0, 75.0),
+        # data_tseg1 limited to 16
+        (20_000_000, 125_000, 80.0, 1_000_000, 87.5, 80.0, 85.0),
+        # data_tseg2 limited to 8
+        (38_000_000, 500_000, 75.0, 2_000_000, 50.0, 75.0, 100 * 11 / 19),
+        # separate prescalers, nom_tseg1 limited to 64
+        (20_000_000, 125_000, 87.5, 4_000_000, 60.0, 81.25, 60.0),
+        # shared prescaler, nom_tseg1 of 67 exceeds the separate limit of 64
+        (40_000_000, 250_000, 85.0, 1_000_000, 75.0, 85.0, 75.0),
+        # shared prescaler, nom_tseg2 of 24 exceeds the separate limit of 16
+        (60_000_000, 250_000, 70.0, 1_000_000, 75.0, 70.0, 75.0),
+    ],
+)
+def test_fd_from_sample_point_clamps_segments_to_strict_ranges(
+    f_clock: int,
+    nom_bitrate: int,
+    nom_sample_point: float,
+    data_bitrate: int,
+    data_sample_point: float,
+    expected_nom_sample_point: float,
+    expected_data_sample_point: float,
+) -> None:
+    """
+    Test Scope:
+        BitTimingFd.from_sample_point finds timings whose segments must be
+        limited to the strict ranges to approach the requested sample points.
+    Preconditions:
+        None.
+    Events:
+        Request 50 kbit/s at 60% / 1 Mbit/s at 75% from an 80 MHz clock, which
+        needs separate prescalers, so nom_tseg2 must be limited to 16.
+        Request 125 kbit/s at 80% / 1 Mbit/s at 87.5% from a 20 MHz clock, where
+        a data bit time of 20 TQ needs data_tseg1 limited to 16.
+        Request 500 kbit/s at 75% / 2 Mbit/s at 50% from a 38 MHz clock, where
+        a data bit time of 19 TQ needs data_tseg2 limited to 8.
+        Request 125 kbit/s at 87.5% / 4 Mbit/s at 60% from a 20 MHz clock, which
+        needs separate prescalers, so nom_tseg1 must be limited to 64.
+        Request 250 kbit/s at 85% / 1 Mbit/s at 75% from a 40 MHz clock, where
+        a shared prescaler allows nom_tseg1 of 67, above the separate limit of 64.
+        Request 250 kbit/s at 70% / 1 Mbit/s at 75% from a 60 MHz clock, where
+        a shared prescaler allows nom_tseg2 of 24, above the separate limit of 16.
+    Evaluate:
+        The timing has the requested bitrates and the expected sample points.
+    """
+    timing = can.BitTimingFd.from_sample_point(
+        f_clock=f_clock,
+        nom_bitrate=nom_bitrate,
+        nom_sample_point=nom_sample_point,
+        data_bitrate=data_bitrate,
+        data_sample_point=data_sample_point,
+    )
+    assert timing.nom_bitrate == nom_bitrate
+    assert timing.data_bitrate == data_bitrate
+    assert timing.nom_sample_point == expected_nom_sample_point
+    assert timing.data_sample_point == expected_data_sample_point

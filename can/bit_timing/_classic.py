@@ -5,6 +5,7 @@ from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING, cast
 
 from ._common import (
+    _nearest_segments,
     _oscillator_tolerance_condition_1,
     _oscillator_tolerance_condition_2,
     _validate_positive,
@@ -263,11 +264,18 @@ class BitTiming(Mapping[str, int]):
             if abs(effective_bitrate - bitrate) > bitrate / 256:
                 continue
 
-            tseg1 = round(sample_point / 100 * nbt) - 1
-            # limit tseg1, so tseg2 is at least 2 TQ
-            tseg1 = min(tseg1, nbt - 3)
+            segments = _nearest_segments(
+                bit_time=nbt,
+                sample_point=sample_point,
+                tseg1_min=2,
+                tseg1_max=16,
+                tseg2_min=2,
+                tseg2_max=8,
+            )
+            if segments is None:
+                continue
 
-            tseg2 = nbt - tseg1 - 1
+            tseg1, tseg2 = segments
             sjw = min(tseg1 - 1, tseg2, 4)
 
             try:

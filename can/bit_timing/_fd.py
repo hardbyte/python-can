@@ -5,6 +5,7 @@ from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING, cast
 
 from ._common import (
+    _nearest_segments,
     _oscillator_tolerance_condition_1,
     _oscillator_tolerance_condition_2,
     _oscillator_tolerance_condition_3,
@@ -107,7 +108,9 @@ class BitTimingFd(Mapping[str, int]):
         :param bool strict:
             If True, restrict bit timings to the minimum configuration ranges, which
             every CAN controller compliant with ISO 11898-1 has to support, and
-            require a sample point of at least 50%. This can be used to ensure
+            require a sample point of at least 50% and a data phase SJW of at least
+            ``nom_brp // data_brp``, so that it is large enough to correct the phase
+            error the bit rate switch can cause. This can be used to ensure
             compatibility across a wide variety of CAN hardware. If False, only the
             structural requirements are checked.
         :raises ValueError:
@@ -173,6 +176,15 @@ class BitTimingFd(Mapping[str, int]):
 
         if not 1 <= self.data_sjw <= 8:
             raise ValueError(f"data_sjw (={self.data_sjw}) must be in [1...8].")
+
+        if not _data_sjw_corrects_bit_rate_switch(
+            nom_brp=self.nom_brp, data_brp=self.data_brp, data_sjw=self.data_sjw
+        ):
+            raise ValueError(
+                f"data_sjw (={self.data_sjw}) must be at least nom_brp // data_brp "
+                f"(={self.nom_brp // self.data_brp}) to correct the phase error "
+                f"the bit rate switch can cause."
+            )
 
         if self.nom_brp == self.data_brp:
             # shared prescaler
@@ -255,7 +267,9 @@ class BitTimingFd(Mapping[str, int]):
         :param bool strict:
             If True, restrict bit timings to the minimum configuration ranges, which
             every CAN controller compliant with ISO 11898-1 has to support, and
-            require a sample point of at least 50%. This can be used to ensure
+            require a sample point of at least 50% and a data phase SJW of at least
+            ``nom_brp // data_brp``, so that it is large enough to correct the phase
+            error the bit rate switch can cause. This can be used to ensure
             compatibility across a wide variety of CAN hardware. If False, only the
             structural requirements are checked.
         :raises ValueError:
@@ -307,7 +321,8 @@ class BitTimingFd(Mapping[str, int]):
     ) -> Iterator["BitTimingFd"]:
         """Create an :class:`~can.BitTimingFd` iterator with all the solutions for a sample point.
 
-        All returned timings are valid in strict mode.
+        All returned timings are valid in strict mode, and their data phase SJW
+        is large enough to correct the phase error the bit rate switch can cause.
 
         :param int f_clock:
             The CAN system clock frequency in Hz.
@@ -337,8 +352,6 @@ class BitTimingFd(Mapping[str, int]):
                 f"data_sample_point (={data_sample_point}) must be in the range [50...100)%."
             )
 
-        sync_seg = 1
-
         for nom_brp in range(1, 257):
             nbt = round(f_clock / (nom_bitrate * nom_brp))
             if nbt < 1:
@@ -347,13 +360,6 @@ class BitTimingFd(Mapping[str, int]):
             effective_nom_bitrate = f_clock / (nbt * nom_brp)
             if abs(effective_nom_bitrate - nom_bitrate) > nom_bitrate / 256:
                 continue
-
-            nom_tseg1 = round(nom_sample_point / 100 * nbt) - 1
-            # limit tseg1, so tseg2 is at least 2 TQ
-            nom_tseg1 = min(nom_tseg1, nbt - sync_seg - 2)
-            nom_tseg2 = nbt - nom_tseg1 - 1
-
-            nom_sjw = min(nom_tseg1 - 1, nom_tseg2, 128)
 
             for data_brp in range(1, 257):
                 dbt = round(f_clock / (data_bitrate * data_brp))
@@ -364,10 +370,31 @@ class BitTimingFd(Mapping[str, int]):
                 if abs(effective_data_bitrate - data_bitrate) > data_bitrate / 256:
                     continue
 
-                data_tseg1 = round(data_sample_point / 100 * dbt) - 1
-                # limit tseg1, so tseg2 is at least 2 TQ
-                data_tseg1 = min(data_tseg1, dbt - sync_seg - 2)
-                data_tseg2 = dbt - data_tseg1 - 1
+                # in strict mode, a shared prescaler allows longer nominal segments
+                shared_prescaler = nom_brp == data_brp
+                nom_segments = _nearest_segments(
+                    bit_time=nbt,
+                    sample_point=nom_sample_point,
+                    tseg1_min=2,
+                    tseg1_max=128 if shared_prescaler else 64,
+                    tseg2_min=2,
+                    tseg2_max=32 if shared_prescaler else 16,
+                )
+                data_segments = _nearest_segments(
+                    bit_time=dbt,
+                    sample_point=data_sample_point,
+                    tseg1_min=1,
+                    tseg1_max=16,
+                    tseg2_min=2,
+                    tseg2_max=8,
+                )
+                if nom_segments is None or data_segments is None:
+                    continue
+
+                nom_tseg1, nom_tseg2 = nom_segments
+                nom_sjw = min(nom_tseg1 - 1, nom_tseg2, 128)
+
+                data_tseg1, data_tseg2 = data_segments
 
                 # unlike the arbitration phase, the data phase may have no
                 # propagation segment, so SJW may be as large as data_tseg1
@@ -403,8 +430,12 @@ class BitTimingFd(Mapping[str, int]):
 
         This function tries to find bit timings, which are close to the requested
         sample points. If several solutions exist, the one with the most accurate
-        bitrates is preferred, then one using the same prescaler for both phases,
+        bitrates is preferred. Among these, a timing whose sample points deviate
+        by at most 1 percentage point per phase from the best achievable sample
+        points is preferred, then one using the same prescaler for both phases,
         then the one closest to the requested sample points.
+        The requested sample points thus take precedence over a shared prescaler,
+        although a shared prescaler improves the clock tolerance.
         It does not take physical bus properties into account, so the
         calculated bus timings might not work properly for you.
 
@@ -449,21 +480,37 @@ class BitTimingFd(Mapping[str, int]):
         if not possible_solutions:
             raise ValueError("No suitable bit timings found.")
 
-        # prefer the most accurate bitrates, then the same prescaler for arbitration
-        # and data phase (same time quantum, optimal clock tolerance), then the
-        # lowest sample point deviation, then low prescalers
-        return min(
-            possible_solutions,
-            key=lambda x: (
+        def bitrate_error(x: BitTimingFd) -> float:
+            return (
                 abs(x.f_clock / (x.nbt * x.nom_brp) - nom_bitrate) / nom_bitrate
-                + abs(x.f_clock / (x.dbt * x.data_brp) - data_bitrate) / data_bitrate,
+                + abs(x.f_clock / (x.dbt * x.data_brp) - data_bitrate) / data_bitrate
+            )
+
+        # only the timings with the most accurate bitrates are considered
+        min_error = min(bitrate_error(x) for x in possible_solutions)
+        accurate = [x for x in possible_solutions if bitrate_error(x) == min_error]
+        best_nom = min(abs(x.nom_sample_point - nom_sample_point) for x in accurate)
+        best_data = min(abs(x.data_sample_point - data_sample_point) for x in accurate)
+
+        def preference(x: BitTimingFd) -> tuple[bool, bool, float, int, int]:
+            nom_deviation = abs(x.nom_sample_point - nom_sample_point)
+            data_deviation = abs(x.data_sample_point - data_sample_point)
+            return (
+                # sample points within 1 percentage point of the best achievable ones,
+                # because the caller chose them, and ISO 11898-1 gives optimum clock
+                # tolerance only if the nominal sample points also match those of the
+                # other nodes; this keeps recreate_with_f_clock() within its 1 pp limit
+                nom_deviation > best_nom + 1.0 or data_deviation > best_data + 1.0,
+                # same time quantum in both phases for optimal clock tolerance
                 x.nom_brp != x.data_brp,
-                abs(x.nom_sample_point - nom_sample_point)
-                + abs(x.data_sample_point - data_sample_point),
+                # closest sample points
+                nom_deviation + data_deviation,
+                # low prescalers
                 abs(x.nom_brp - x.data_brp),
                 x.nom_brp + x.data_brp,
-            ),
-        )
+            )
+
+        return min(accurate, key=preference)
 
     @property
     def f_clock(self) -> int:
@@ -623,6 +670,10 @@ class BitTimingFd(Mapping[str, int]):
         """Return a new :class:`~can.BitTimingFd` instance with the given *f_clock* but the same
         bit rates and sample points.
 
+        The data phase SJW of the returned timing is large enough to correct the
+        phase error the bit rate switch can cause, even if the data phase SJW of
+        this timing is too small.
+
         :param int f_clock:
             The CAN system clock frequency in Hz.
         :raises ValueError:
@@ -665,7 +716,11 @@ class BitTimingFd(Mapping[str, int]):
         nom_sjw = max(1, min(bt.nom_tseg1 - 1, bt.nom_tseg2, nom_sjw))
         bt._data["nom_sjw"] = nom_sjw  # pylint: disable=protected-access
         data_sjw = round(self.data_sjw / self.dbt * bt.dbt)
-        data_sjw = max(1, min(bt.data_tseg1, bt.data_tseg2, data_sjw))
+        # keep the data phase SJW large enough to correct the phase error
+        # the bit rate switch can cause
+        data_sjw = max(
+            1, bt.nom_brp // bt.data_brp, min(bt.data_tseg1, bt.data_tseg2, data_sjw)
+        )
         bt._data["data_sjw"] = data_sjw  # pylint: disable=protected-access
         bt._validate()  # pylint: disable=protected-access
         return bt
@@ -709,3 +764,11 @@ class BitTimingFd(Mapping[str, int]):
 
     def __hash__(self) -> int:
         return tuple(self._data.values()).__hash__()
+
+
+def _data_sjw_corrects_bit_rate_switch(
+    nom_brp: int, data_brp: int, data_sjw: int
+) -> bool:
+    """Return whether *data_sjw* is large enough to correct the phase error
+    the bit rate switch can cause, i.e. at least ``nom_brp // data_brp``."""
+    return data_sjw >= nom_brp // data_brp
