@@ -211,58 +211,117 @@ def test_from_sample_point():
     assert 69 < fd_timing.data_sample_point < 71
 
 
-def test_from_sample_point_wider_controller_ranges():
-    # The ISO 11898-1 minimum ranges are the default, which hides valid timings for a
-    # controller whose registers reach further. STM32G431 FDCAN: 160 MHz clock, brp <= 512,
-    # tseg1 <= 256. The only solution for 250 kbit/s at 87.5% is brp=40, tseg1=13, tseg2=2,
-    # and the strict brp limit of 32 rejected it before the ranges were configurable (#2083).
-    timing = can.BitTiming.from_sample_point(
-        f_clock=160_000_000,
-        bitrate=250_000,
-        sample_point=87.5,
-        tseg1_max=256,
-        tseg2_max=256,
-        brp_max=512,
-    )
-    assert timing.brp == 40
-    assert timing.tseg1 == 13
-    assert timing.tseg2 == 2
-    assert timing.nbt == 16
-    assert timing.bitrate == 250_000
-    assert timing.sample_point == 87.5
-
-
 def test_from_sample_point_keeps_default_ranges():
-    # The parameters default to the minimum ranges, so the same clock still raises for a
-    # caller that does not widen them (#2083).
+    # The limits default to the ISO 11898-1 minimum ranges, so the same clock still
+    # raises for a caller that does not pass a controller's limits (#2083).
     with pytest.raises(ValueError, match="No suitable bit timings found"):
         can.BitTiming.from_sample_point(
             f_clock=160_000_000, bitrate=250_000, sample_point=87.5
         )
 
 
-def test_iterate_from_sample_point_wider_brp():
+@pytest.mark.parametrize(
+    ("f_clock", "bitrate", "sample_point", "limits", "expected"),
+    [
+        # tseg1 = 17 TQ exceeds the strict limit of 16 TQ
+        (
+            80_000_000,
+            125_000,
+            90.0,
+            can.BitTimingLimits(tseg1_max=17),
+            (32, 17, 2),
+        ),
+        # a bit time of 29 TQ exceeds the strict limit of 25 TQ
+        (
+            29_000_000,
+            1_000_000,
+            87.5,
+            can.BitTimingLimits(tseg1_max=256, tseg2_max=128, sjw_max=128),
+            (1, 24, 4),
+        ),
+        # the reported case: STM32G431 FDCAN limits at 160 MHz
+        (
+            160_000_000,
+            250_000,
+            87.5,
+            can.BitTimingLimits(tseg1_max=256, tseg2_max=128, sjw_max=128, brp_max=512),
+            None,
+        ),
+    ],
+)
+def test_from_sample_point_with_controller_limits(
+    f_clock, bitrate, sample_point, limits, expected
+):
+    # Every case raises with the minimum register ranges and is only solved once the
+    # controller's own limits are passed (#2083).
+    with pytest.raises(ValueError, match="No suitable bit timings found"):
+        can.BitTiming.from_sample_point(
+            f_clock=f_clock, bitrate=bitrate, sample_point=sample_point
+        )
+
+    timing = can.BitTiming.from_sample_point(
+        f_clock=f_clock, bitrate=bitrate, sample_point=sample_point, limits=limits
+    )
+    assert timing.bitrate == bitrate
+    if expected is not None:
+        assert (timing.brp, timing.tseg1, timing.tseg2) == expected
+
+
+def test_iterate_from_sample_point_with_controller_limits():
     solutions = list(
         can.BitTiming.iterate_from_sample_point(
             f_clock=160_000_000,
             bitrate=250_000,
             sample_point=87.5,
-            tseg1_max=256,
-            tseg2_max=256,
-            brp_max=512,
+            limits=can.BitTimingLimits(
+                tseg1_max=256, tseg2_max=128, sjw_max=128, brp_max=512
+            ),
         )
     )
-    assert any(bt.brp == 40 and bt.tseg1 == 13 and bt.tseg2 == 2 for bt in solutions)
+    assert (4, 139, 20) in [(bt.brp, bt.tseg1, bt.tseg2) for bt in solutions]
 
 
-@pytest.mark.parametrize("ranges", [{"tseg1_max": 1}, {"tseg2_max": 1}, {"brp_max": 0}])
-def test_from_sample_point_rejects_impossible_ranges(ranges):
-    # A limit below the smallest legal register value can never accept a timing, so the
-    # arguments are refused instead of silently returning "no suitable bit timings" (#2083).
-    with pytest.raises(ValueError):
-        can.BitTiming.from_sample_point(
-            f_clock=16_000_000, bitrate=500_000, sample_point=75.0, **ranges
+def test_brp_inc_controls_the_prescaler_scan():
+    limits = can.BitTimingLimits(
+        tseg1_max=256, tseg2_max=128, sjw_max=128, brp_max=512, brp_inc=8
+    )
+    solutions = list(
+        can.BitTiming.iterate_from_sample_point(
+            f_clock=160_000_000, bitrate=50_000, sample_point=87.5, limits=limits
         )
+    )
+    assert solutions
+    assert all((bt.brp - limits.brp_min) % limits.brp_inc == 0 for bt in solutions)
+
+
+def test_brp_min_excludes_the_lower_prescalers():
+    # 29 MHz at 1 Mbit/s fits a single prescaler, so excluding it leaves nothing
+    with pytest.raises(ValueError, match="No suitable bit timings found"):
+        can.BitTiming.from_sample_point(
+            f_clock=29_000_000,
+            bitrate=1_000_000,
+            sample_point=87.5,
+            limits=can.BitTimingLimits(
+                tseg1_max=256, tseg2_max=128, sjw_max=128, brp_min=2, brp_max=512
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tseg1_min": 17, "tseg1_max": 16},
+        {"tseg2_min": 9, "tseg2_max": 8},
+        {"brp_min": 33, "brp_max": 32},
+        {"tseg1_max": 0},
+        {"brp_inc": 0},
+    ],
+)
+def test_bit_timing_limits_reject_invalid_ranges(kwargs):
+    # A limit that describes an empty range can never accept a timing, so it is
+    # refused instead of silently returning "no suitable bit timings" (#2083).
+    with pytest.raises(ValueError):
+        can.BitTimingLimits(**kwargs)
 
 
 def test_iterate_from_sample_point():

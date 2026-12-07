@@ -19,6 +19,7 @@ __all__ = [
     "BLFWriter",
     "BitTiming",
     "BitTimingFd",
+    "BitTimingLimits",
     "BufferedReader",
     "Bus",
     "BusABC",
@@ -80,7 +81,7 @@ __all__ = [
 from . import typechecking  # isort:skip
 from . import util  # isort:skip
 from . import broadcastmanager, interface
-from .bit_timing import BitTiming, BitTimingFd
+from .bit_timing import BitTiming, BitTimingFd, BitTimingLimits
 from .broadcastmanager import (
     CyclicSendTaskABC,
     LimitedDurationCyclicSendTaskABC,

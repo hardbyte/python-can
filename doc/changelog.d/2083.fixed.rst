@@ -1,4 +1,0 @@
-``BitTiming.from_sample_point`` and ``BitTiming.iterate_from_sample_point`` accept
-``tseg1_max``, ``tseg2_max`` and ``brp_max``, so a clock whose only valid timings exceed
-the ISO 11898-1 minimum register ranges is solved instead of raising ``ValueError``. The
-defaults keep the previous behaviour.

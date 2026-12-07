@@ -1,0 +1,5 @@
+``BitTiming.from_sample_point`` and ``BitTiming.iterate_from_sample_point`` accept a
+``BitTimingLimits`` instance that describes the bit timing registers of a controller, so a
+clock whose only valid timings exceed the ISO 11898-1 minimum ranges is solved instead of
+raising ``ValueError``. ``BitTimingLimits`` is exported from :mod:`can`; its defaults are
+the minimum ranges, so the solvers behave as before when no limits are passed.
