@@ -631,6 +631,23 @@ class SocketCANTest(unittest.TestCase):
         self.assertIsNotNone(received)
         self.assertTrue(received.equals(expected), f"{received!r} != {expected!r}")
 
+    def test_bind_socket_adds_channel_to_oserror(self):
+        """bind_socket() keeps the original OSError and notes the channel"""
+        sock = Mock()
+        sock.bind.side_effect = OSError(errno.ENODEV, "No such device")
+
+        with self.assertRaises(OSError) as ctx:
+            bind_socket(sock, "vcan42")
+
+        sock.bind.assert_called_once_with(("vcan42",))
+        # the error stays a plain OSError, so callers can still inspect it
+        self.assertEqual(ctx.exception.errno, errno.ENODEV)
+        self.assertEqual(ctx.exception.strerror, "No such device")
+        self.assertTrue(
+            any("vcan42" in note for note in ctx.exception.__notes__),
+            f"channel missing from {ctx.exception.__notes__!r}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
