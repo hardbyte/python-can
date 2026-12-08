@@ -39,8 +39,9 @@ the 11-bit filter, and clears the other one. Messages of the other identifier
 type then pass the driver, so the ``recv`` method also checks every received
 message against the filter in Python code.
 If more than one filter is needed, these will be handled in Python code
-in the ``recv`` method. If a message does not match any of the filters,
-``recv()`` will return None.
+in the ``recv`` method. A message that does not match any of the filters is
+skipped, and ``recv()`` returns None if no matching message arrives before
+the timeout.
 
 
 Custom methods
