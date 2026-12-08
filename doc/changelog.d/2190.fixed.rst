@@ -1,0 +1,2 @@
+Fixed :class:`~can.TRCReader` to read TRC bus ``N`` as :attr:`can.Message.channel` ``N - 1``, matching :class:`~can.TRCWriter` and the other log readers.
+Files without a bus column now read as channel ``0`` instead of ``1``.

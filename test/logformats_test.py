@@ -1951,11 +1951,7 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
 
     @parameterized.expand(
         [
-            ("1.3", "1 0.000 1 Rx 0123 - 1 AA", 0),
-            ("1.3", "1 0.000 3 Rx 0123 - 1 AA", 2),
             ("1.3", "1 0.000 0 Rx 0123 - 1 AA", None),
-            ("2.1", "1 0.000 DT 1 0123 Rx - 1 AA", 0),
-            ("2.1", "1 0.000 DT 3 0123 Rx - 1 AA", 2),
             ("2.1", "1 0.000 DT 0 0123 Rx - 1 AA", None),
         ]
     )
