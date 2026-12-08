@@ -33,7 +33,10 @@ Message filtering
 ~~~~~~~~~~~~~~~~~
 
 The Kvaser driver and hardware only supports setting one filter per handle.
-If one filter is requested, this is will be handled by the Kvaser driver.
+If one filter is requested, the Kvaser driver applies it to identifiers of
+one type: 29-bit identifiers if the filter sets ``extended``, otherwise 11-bit
+ones. The driver's 11-bit and 29-bit filters are independent, so the ``recv``
+method also checks every received message against the filter in Python code.
 If more than one filter is needed, these will be handled in Python code
 in the ``recv`` method. If a message does not match any of the filters,
 ``recv()`` will return None.
