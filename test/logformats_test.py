@@ -1951,6 +1951,20 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
                 writer.file_version = can.TRCFileVersion.UNKNOWN
                 writer.on_message_received(can.Message())
 
+    def test_write_skipped_first_message(self):
+        # $STARTTIME comes from the first written message, so the offsets
+        # must too, not from a skipped error frame before it.
+        msg = can.Message(timestamp=105.0, arbitration_id=0x123, data=b"h")
+        with can.TRCWriter(self.test_file_name) as writer:
+            writer.on_message_received(
+                can.Message(timestamp=100.0, is_error_frame=True)
+            )
+            writer.on_message_received(msg)
+
+        with can.TRCReader(self.test_file_name) as reader:
+            (read_msg,) = list(reader)
+        self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=0.001)
+
 
 class TestTrcFileFormatV1_0(TestTrcFileFormatBase):
     """Tests can.TRCWriter and can.TRCReader with file version 1.0"""
