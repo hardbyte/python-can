@@ -49,6 +49,42 @@ def _decode_data(string: str, start: int, length: int) -> bytearray:
     return data
 
 
+# Some adapters, such as the Lawicel CANUSB, can append a millisecond timestamp of four
+# hex digits to every received frame, and keep that setting across power cycles.
+_TIMESTAMP_DIGITS = 4
+
+
+def _check_frame_line(
+    string: str, can_id: int, extended: bool, data_length: int
+) -> None:
+    """Check that a parsed frame line is exactly as long as its fields say.
+
+    The parser reads each field at a fixed offset, so a line that lost a character
+    can still parse, as a different frame: a character lost from the identifier
+    shifts the DLC and the data along, and a lost terminator joins two frames into
+    one that reads as the first alone.
+
+    :raises ValueError:
+        If the identifier is out of range, or the line holds more or fewer
+        characters than its identifier, DLC and data account for, other than an
+        optional timestamp.
+    """
+    id_digits = 8 if extended else 3
+    if can_id > (0x1FFFFFFF if extended else 0x7FF):
+        raise ValueError(f"identifier {can_id:#x} is out of range")
+
+    # The line ends with its terminator, which the count leaves out.
+    expected = 1 + id_digits + 1 + 2 * data_length
+    trailing = string[expected:-1]
+    if len(trailing) == _TIMESTAMP_DIGITS:
+        int(trailing, 16)
+    elif trailing or len(string) - 1 != expected:
+        raise ValueError(
+            f"expected {expected} characters before the terminator, "
+            f"got {len(string) - 1}"
+        )
+
+
 class slcanBus(BusABC):
     """
     slcan interface
@@ -352,6 +388,11 @@ class slcanBus(BusABC):
                 isFd = True
                 fdBrs = True
                 data = _decode_data(string, 10, CAN_FD_DLC[dlc])
+
+            if string and canId is not None:
+                _check_frame_line(
+                    string, canId, extended, 0 if data is None else len(data)
+                )
         except (IndexError, ValueError) as exception:
             # A frame line that is cut short or contains invalid characters is
             # corrupted serial input, not a fault of this bus: log it, drop it and
