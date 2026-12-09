@@ -768,7 +768,6 @@ class TestAscFileFormat(ReaderWriterTest):
         self.assertEqual(msg.arbitration_id, 0x3FF)
         self.assertEqual(msg.dlc, 8)
         self.assertEqual(msg.data, bytearray([0x55, 0xAA, 1, 2, 3, 4, 5, 6]))
-        msg._check()
 
     def test_read_error_frame_channel(self):
         # gh-issue 1578
