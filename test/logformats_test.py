@@ -762,7 +762,12 @@ class TestAscFileFormat(ReaderWriterTest):
         _msg_list = self._read_log_file("issue_1256.asc")
 
     def test_read_can_dlc_greater_than_8(self):
-        _msg_list = self._read_log_file("issue_1299.asc")
+        msg_list = self._read_log_file("issue_1299.asc")
+        # A Classical CAN frame with a raw DLC of 9 to 15 carries 8 bytes
+        msg = msg_list[2]
+        self.assertEqual(msg.arbitration_id, 0x3FF)
+        self.assertEqual(msg.dlc, 8)
+        self.assertEqual(msg.data, bytearray([0x55, 0xAA, 1, 2, 3, 4, 5, 6]))
 
     def test_read_error_frame_channel(self):
         # gh-issue 1578
