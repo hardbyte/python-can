@@ -38,6 +38,12 @@ class TRCFileVersion(Enum):
         return NotImplemented
 
 
+def _bus_to_channel(bus: str) -> int | None:
+    """Convert a 1-based TRC bus number to a 0-based message channel."""
+    number = int(bus)
+    return number - 1 if number > 0 else None
+
+
 class TRCReader(TextIOMessageReader):
     """
     Iterator of CAN messages from a TRC logging file.
@@ -146,7 +152,7 @@ class TRCReader(TextIOMessageReader):
         msg.timestamp = float(cols[1]) / 1000
         msg.arbitration_id = int(arbit_id, 16)
         msg.is_extended_id = len(arbit_id) > 4
-        msg.channel = 1
+        msg.channel = 0
         msg.dlc = int(cols[3])
         if len(cols) > 4 and cols[4] == "RTR":
             msg.is_remote_frame = True
@@ -161,7 +167,7 @@ class TRCReader(TextIOMessageReader):
         msg.timestamp = float(cols[1]) / 1000 + self._start_time
         msg.arbitration_id = int(arbit_id, 16)
         msg.is_extended_id = len(arbit_id) > 4
-        msg.channel = 1
+        msg.channel = 0
         msg.dlc = int(cols[4])
         if len(cols) > 5 and cols[5] == "RTR":
             msg.is_remote_frame = True
@@ -177,7 +183,7 @@ class TRCReader(TextIOMessageReader):
         msg.timestamp = float(cols[1]) / 1000 + self._start_time
         msg.arbitration_id = int(arbit_id, 16)
         msg.is_extended_id = len(arbit_id) > 4
-        msg.channel = int(cols[2])
+        msg.channel = _bus_to_channel(cols[2])
         msg.dlc = int(cols[6])
         if len(cols) > 7 and cols[7] == "RTR":
             msg.is_remote_frame = True
@@ -203,7 +209,7 @@ class TRCReader(TextIOMessageReader):
         msg.timestamp = float(cols[self.columns["O"]]) / 1000 + self._start_time
         msg.arbitration_id = int(cols[self.columns["I"]], 16)
         msg.is_extended_id = len(cols[self.columns["I"]]) > 4
-        msg.channel = int(cols[bus]) if bus is not None else 1
+        msg.channel = _bus_to_channel(cols[bus]) if bus is not None else 0
         msg.is_remote_frame = type_ in {"RR"}
         if msg.dlc and not msg.is_remote_frame:
             msg.data = bytearray.fromhex(cols[self.columns["D"]])
