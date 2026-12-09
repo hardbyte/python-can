@@ -1,0 +1,1 @@
+Fixed :class:`~can.interfaces.vector.VectorBus` letting messages through that its filters exclude: the XL driver filters 11-bit and 29-bit identifiers separately, so every received message is now also checked against the filters in Python, and each driver filter is set to the one filter that applies to its identifier type or left open.

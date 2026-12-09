@@ -28,7 +28,7 @@ from can import (
     CanProtocol,
     Message,
 )
-from can.typechecking import AutoDetectedConfig, CanFilters
+from can.typechecking import AutoDetectedConfig, CanFilter, CanFilters
 from can.util import (
     check_or_adjust_timing_clock,
     deprecated_args_alias,
@@ -354,7 +354,6 @@ class VectorBus(BusABC):
         except VectorInitializationError:
             self._time_offset = 0.0
 
-        self._is_filtered = False
         super().__init__(
             channel=channel,
             can_filters=can_filters,
@@ -666,37 +665,41 @@ class VectorBus(BusABC):
                 )
 
     def _apply_filters(self, filters: CanFilters | None) -> None:
-        if filters:
-            # Only up to one filter per ID type allowed
-            if len(filters) == 1 or (
-                len(filters) == 2
-                and filters[0].get("extended") != filters[1].get("extended")
-            ):
-                try:
-                    for can_filter in filters:
-                        self.xldriver.xlCanSetChannelAcceptance(
-                            self.port_handle,
-                            self.mask,
-                            can_filter["can_id"],
-                            can_filter["can_mask"],
-                            (
-                                xldefine.XL_AcceptanceFilter.XL_CAN_EXT
-                                if can_filter.get("extended")
-                                else xldefine.XL_AcceptanceFilter.XL_CAN_STD
-                            ),
-                        )
-                except VectorOperationError as exception:
-                    LOG.warning("Could not set filters: %s", exception)
-                    # go to fallback
-                else:
-                    self._is_filtered = True
-                    return
-            else:
-                LOG.warning("Only up to one filter per extended or standard ID allowed")
-                # go to fallback
+        # The XL driver keeps one acceptance filter for 11-bit and one for
+        # 29-bit identifiers. Each one is set to the only filter that applies
+        # to its identifier type and left open when none or several apply;
+        # BusABC.recv() checks every received message against all filters.
+        filters_by_range: dict[xldefine.XL_AcceptanceFilter, list[CanFilter]] = {
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD: [],
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT: [],
+        }
+        for can_filter in filters or ():
+            extended = can_filter.get("extended")
+            if extended is None or not extended:
+                filters_by_range[xldefine.XL_AcceptanceFilter.XL_CAN_STD].append(
+                    can_filter
+                )
+            if extended is None or extended:
+                filters_by_range[xldefine.XL_AcceptanceFilter.XL_CAN_EXT].append(
+                    can_filter
+                )
+
+        try:
+            for id_range, range_filters in filters_by_range.items():
+                code, mask = (
+                    (range_filters[0]["can_id"], range_filters[0]["can_mask"])
+                    if len(range_filters) == 1
+                    else (0x0, 0x0)
+                )
+                self.xldriver.xlCanSetChannelAcceptance(
+                    self.port_handle, self.mask, code, mask, id_range
+                )
+        except VectorOperationError as exception:
+            LOG.warning("Could not set filters: %s", exception)
+        else:
+            return
 
         # fallback: reset filters
-        self._is_filtered = False
         try:
             self.xldriver.xlCanSetChannelAcceptance(
                 self.port_handle,
@@ -730,11 +733,14 @@ class VectorBus(BusABC):
                     raise
             else:
                 if msg:
-                    return msg, self._is_filtered
+                    # the driver filter is not exact (see _apply_filters, and
+                    # with several ports it can deliver messages it blocks),
+                    # so BusABC.recv() checks the filters in Python
+                    return msg, False
 
             # if no message was received, wait or return on timeout
             if end_time is not None and time.time() > end_time:
-                return None, self._is_filtered
+                return None, False
 
             if HAS_EVENTS:
                 # Wait for receive event to occur

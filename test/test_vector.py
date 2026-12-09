@@ -10,7 +10,7 @@ import pickle
 import sys
 import time
 from test.config import IS_WINDOWS
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -718,6 +718,88 @@ def test_receive_mocked(mock_xldriver) -> None:
     can.interfaces.vector.canlib.xldriver.xlCanReceive.assert_not_called()
 
 
+def test_single_filter_applies_to_other_identifier_type(mock_xldriver) -> None:
+    # the XL driver filters 11-bit and 29-bit identifiers independently, so a
+    # message of the other identifier type passes a single hardware filter
+    bus = can.Bus(channel=0, interface="vector", _testing=True)
+    cases = [
+        ({"can_id": 0x8, "can_mask": 0xFF, "extended": True}, 0x008, False),
+        ({"can_id": 0x8, "can_mask": 0xFF, "extended": False}, 0x1008, True),
+        ({"can_id": 0x8, "can_mask": 0xFF}, 0x1234, True),
+    ]
+    for can_filter, arbitration_id, is_extended_id in cases:
+        bus.set_filters([can_filter])
+        canlib.xldriver.xlReceive = Mock(
+            side_effect=_xl_receive_message(arbitration_id, is_extended_id)
+        )
+        assert bus.recv(timeout=0.05) is None, (can_filter, is_extended_id)
+
+    bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
+    canlib.xldriver.xlReceive = Mock(side_effect=_xl_receive_message(0x1008, True))
+    assert bus.recv(timeout=0.05).arbitration_id == 0x1008
+    bus.shutdown()
+
+
+def test_single_filter_removes_other_identifier_type_filter(mock_xldriver) -> None:
+    bus = can.Bus(channel=0, interface="vector", _testing=True)
+    canlib.xldriver.xlCanSetChannelAcceptance.reset_mock()
+    bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
+    assert canlib.xldriver.xlCanSetChannelAcceptance.call_args_list == [
+        call(
+            bus.port_handle, bus.mask, 0x0, 0x0, xldefine.XL_AcceptanceFilter.XL_CAN_STD
+        ),
+        call(
+            bus.port_handle,
+            bus.mask,
+            0x8,
+            0xFF,
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT,
+        ),
+    ]
+    canlib.xldriver.xlCanSetChannelAcceptance.reset_mock()
+    bus.set_filters([{"can_id": 0x123, "can_mask": 0x7FF, "extended": False}])
+    assert canlib.xldriver.xlCanSetChannelAcceptance.call_args_list == [
+        call(
+            bus.port_handle,
+            bus.mask,
+            0x123,
+            0x7FF,
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD,
+        ),
+        call(
+            bus.port_handle, bus.mask, 0x0, 0x0, xldefine.XL_AcceptanceFilter.XL_CAN_EXT
+        ),
+    ]
+    bus.shutdown()
+
+
+def test_filter_without_extended_key_applies_to_both_identifier_types(
+    mock_xldriver,
+) -> None:
+    bus = can.Bus(channel=0, interface="vector", _testing=True)
+    canlib.xldriver.xlCanSetChannelAcceptance.reset_mock()
+    bus.set_filters(
+        [
+            {"can_id": 0x100, "can_mask": 0x700},
+            {"can_id": 0x18FF00, "can_mask": 0x1FFFF00, "extended": True},
+        ]
+    )
+    # two filters apply to 29-bit identifiers, so that driver filter stays open
+    assert canlib.xldriver.xlCanSetChannelAcceptance.call_args_list == [
+        call(
+            bus.port_handle,
+            bus.mask,
+            0x100,
+            0x700,
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD,
+        ),
+        call(
+            bus.port_handle, bus.mask, 0x0, 0x0, xldefine.XL_AcceptanceFilter.XL_CAN_EXT
+        ),
+    ]
+    bus.shutdown()
+
+
 def test_receive_fd_mocked(mock_xldriver) -> None:
     can.interfaces.vector.canlib.xldriver.xlCanReceive = Mock(side_effect=xlCanReceive)
     bus = can.Bus(channel=0, interface="vector", fd=True, _testing=True)
@@ -1382,6 +1464,25 @@ def xlSetNotification(
 ) -> int:
     event_handle.value = 520
     return 0
+
+
+def _xl_receive_message(arbitration_id: int, is_extended_id: bool):
+    def xl_receive(
+        port_handle: xlclass.XLportHandle,
+        event_count_p: ctypes.POINTER(ctypes.c_uint),
+        event: ctypes.POINTER(xlclass.XLevent),
+    ) -> int:
+        event.tag = xldefine.XL_EventTags.XL_RECEIVE_MSG.value
+        event.tagData.msg.id = arbitration_id
+        if is_extended_id:
+            event.tagData.msg.id |= xldefine.XL_MessageFlagsExtended.XL_CAN_EXT_MSG_ID
+        event.tagData.msg.dlc = 0
+        event.tagData.msg.flags = 0
+        event.timeStamp = 0
+        event.chanIndex = 0
+        return 0
+
+    return xl_receive
 
 
 def xlReceive(
