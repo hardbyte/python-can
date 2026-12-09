@@ -1,0 +1,1 @@
+Fixed ``ASCWriter`` writing the milliseconds of the header date without leading zeros, which made ``ASCReader`` read absolute timestamps up to 0.99 s off.
