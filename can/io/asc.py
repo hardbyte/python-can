@@ -233,9 +233,10 @@ class ASCReader(TextIOMessageReader):
                     _, dlc_str = rest_of_message.split(None, 1)
                     data = ""
 
-                dlc = dlc2len(int(dlc_str, self._converted_base))
+                # a Classical CAN frame with a raw DLC of 9 to 15 still carries 8 bytes
+                dlc = min(8, int(dlc_str, self._converted_base))
                 msg_kwargs["dlc"] = dlc
-                msg_kwargs["data"] = self._parse_data(data.split(), min(8, dlc))
+                msg_kwargs["data"] = self._parse_data(data.split(), dlc)
 
         return Message(**msg_kwargs)
 
