@@ -1,0 +1,1 @@
+Fixed ``TRCWriter`` shifting all timestamps when the first message was an error, remote or CAN FD frame, which it does not write.
