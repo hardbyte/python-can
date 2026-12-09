@@ -32,11 +32,16 @@ different threads (see `Kvaser documentation
 Message filtering
 ~~~~~~~~~~~~~~~~~
 
-The Kvaser driver and hardware only supports setting one filter per handle.
-If one filter is requested, this is will be handled by the Kvaser driver.
+The Kvaser driver keeps one acceptance filter per handle for 11-bit identifiers
+and an independent one for 29-bit identifiers. If one filter is requested,
+python-can sets it as the 29-bit filter if ``extended`` is true, otherwise as
+the 11-bit filter, and clears the other one. Messages of the other identifier
+type then pass the driver, so the ``recv`` method also checks every received
+message against the filter in Python code.
 If more than one filter is needed, these will be handled in Python code
-in the ``recv`` method. If a message does not match any of the filters,
-``recv()`` will return None.
+in the ``recv`` method. A message that does not match any of the filters is
+skipped, and ``recv()`` returns None if no matching message arrives before
+the timeout.
 
 
 Custom methods

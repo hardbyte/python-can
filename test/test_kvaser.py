@@ -126,7 +126,9 @@ class KvaserTest(unittest.TestCase):
         self.bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
         expected_args = [
             ((0, 0x8, 0xFF, 1),),  # Enable filtering EXT on read handle
+            ((0, 0, 0, 0),),  # Disable filtering STD on read handle
             ((0, 0x8, 0xFF, 1),),  # Enable filtering EXT on write handle
+            ((0, 0, 0, 0),),  # Disable filtering STD on write handle
         ]
         self.assertEqual(canlib.canSetAcceptanceFilter.call_args_list, expected_args)
 
@@ -144,6 +146,32 @@ class KvaserTest(unittest.TestCase):
             ((0, 0, 0, 1),),  # Disable filtering EXT on write handle
         ]
         self.assertEqual(canlib.canSetAcceptanceFilter.call_args_list, expected_args)
+
+    def test_single_filter_applies_to_other_identifier_type(self):
+        # canlib's 11-bit and 29-bit acceptance filters are independent, so the
+        # stub's canReadWait still delivers frames of the other identifier type
+        cases = [
+            ({"can_id": 0x8, "can_mask": 0xFF, "extended": True}, 0x008, False),
+            ({"can_id": 0x8, "can_mask": 0xFF, "extended": False}, 0x1008, True),
+            ({"can_id": 0x8, "can_mask": 0xFF}, 0x1234, True),
+        ]
+        for can_filter, arbitration_id, is_extended_id in cases:
+            with self.subTest(can_filter=can_filter, is_extended_id=is_extended_id):
+                self.bus.set_filters([can_filter])
+                self.msg_in_cue = can.Message(
+                    arbitration_id=arbitration_id, is_extended_id=is_extended_id
+                )
+                self.assertIsNone(self.bus.recv(timeout=0.05))
+
+        self.bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
+        self.msg_in_cue = can.Message(arbitration_id=0x1008, is_extended_id=True)
+        self.assertEqual(self.bus.recv(timeout=0.05).arbitration_id, 0x1008)
+
+    def test_single_filter_removes_other_identifier_type_filter(self):
+        self.bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
+        canlib.canSetAcceptanceFilter.reset_mock()
+        self.bus.set_filters([{"can_id": 0x123, "can_mask": 0x7FF}])
+        self.assertIn(((0, 0, 0, 1),), canlib.canSetAcceptanceFilter.call_args_list)
 
     def test_send_extended(self):
         msg = can.Message(

@@ -630,7 +630,6 @@ class KvaserBus(BusABC):
                     f"probably because the channel was opened without init access"
                 )
 
-        self._is_filtered = False
         super().__init__(
             channel=channel,
             can_filters=can_filters,
@@ -672,15 +671,14 @@ class KvaserBus(BusABC):
             try:
                 for handle in (self._read_handle, self._write_handle):
                     canSetAcceptanceFilter(handle, can_id, can_mask, extended)
+                    # remove a filter an earlier call set for the other type
+                    canSetAcceptanceFilter(handle, 0, 0, 1 - extended)
             except (NotImplementedError, CANLIBError) as e:
-                self._is_filtered = False
                 log.error("Filtering is not supported - %s", e)
             else:
-                self._is_filtered = True
                 log.info("canlib is filtering on ID 0x%X, mask 0x%X", can_id, can_mask)
 
         else:
-            self._is_filtered = False
             log.info("Hardware filtering has been disabled")
             try:
                 for handle in (self._read_handle, self._write_handle):
@@ -747,10 +745,13 @@ class KvaserBus(BusABC):
                 timestamp=msg_timestamp + self._timestamp_offset,
             )
             # log.debug('Got message: %s' % rx_msg)
-            return rx_msg, self._is_filtered
+            # canlib filters 11-bit and 29-bit identifiers independently, so a
+            # single hardware filter lets the other identifier type through:
+            # BusABC.recv() always applies the software filter as well
+            return rx_msg, False
         else:
             # log.debug('read complete -> status not okay')
-            return None, self._is_filtered
+            return None, False
 
     def send(self, msg, timeout=None):
         if self._listen_only:

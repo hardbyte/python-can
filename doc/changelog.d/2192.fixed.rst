@@ -1,0 +1,1 @@
+Fixed :class:`~can.interfaces.kvaser.canlib.KvaserBus` letting messages of the other identifier type through a single filter: canlib filters 11-bit and 29-bit identifiers independently, so every received message is now also checked against the filter in Python.
