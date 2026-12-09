@@ -1119,6 +1119,7 @@ class TestBlfFileFormat(ReaderWriterTest):
             (blf.CAN_ERROR_EXT, blf.CAN_ERROR_EXT_STRUCT),
             (blf.CAN_FD_MESSAGE, blf.CAN_FD_MSG_STRUCT),
             (blf.CAN_FD_MESSAGE_64, blf.CAN_FD_MSG_64_STRUCT),
+            (blf.CAN_FD_ERROR_64, blf.CAN_FD_ERROR_64_STRUCT),
         )
     )
     def test_minimum_object_payload(self, version, obj_type, payload_size):
@@ -1224,6 +1225,23 @@ class TestBlfFileFormat(ReaderWriterTest):
             data=[0xCC, 0xDD, 0xEE, 0xFF, 0x11, 0x22, 0x33, 0x44],
         )
         actual = self._read_log_file("test_CanErrorFrameExt.blf")
+        self.assertMessagesEqual(actual, [expected] * 2)
+        self.assertEqual(actual[0].channel, expected.channel)
+
+    def test_can_fd_error_frame_64(self):
+        expected = can.Message(
+            timestamp=2459565876.494607,
+            is_error_frame=True,
+            arbitration_id=0xAAAAAAA,
+            is_extended_id=True,
+            channel=0x10,
+            dlc=64,
+            is_fd=True,
+            bitrate_switch=True,
+            error_state_indicator=True,
+            data=range(64),
+        )
+        actual = self._read_log_file("test_CanFdErrorFrame64.blf")
         self.assertMessagesEqual(actual, [expected] * 2)
         self.assertEqual(actual[0].channel, expected.channel)
 

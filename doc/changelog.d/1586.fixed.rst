@@ -1,0 +1,1 @@
+Read CAN FD error frames (``CAN_FD_ERROR_64`` objects) in ``BLFReader``. They were skipped silently before, so error frames were missing when reading CAN FD logs.
