@@ -497,7 +497,7 @@ class ASCWriter(TextIOMessageWriter):
         # manually include the millisecond portion before passing the format
         # to strftime
         msec = dt.microsecond // 1000 % 1000
-        format_w_msec = self.FORMAT_DATE.format(msec)
+        format_w_msec = self.FORMAT_DATE.format(f"{msec:03d}")
         return dt.strftime(format_w_msec)
 
     def stop(self) -> None:
