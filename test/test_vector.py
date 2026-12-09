@@ -737,6 +737,28 @@ def test_several_filters_for_one_identifier_type_check_in_python(
     bus.shutdown()
 
 
+def test_driver_filters_are_trusted_with_one_filter_per_identifier_type(
+    mock_xldriver,
+) -> None:
+    bus = can.Bus(channel=0, interface="vector", _testing=True)
+    canlib.xldriver.xlReceive = Mock(side_effect=_xl_receive_message(0x100, False))
+    bus.set_filters(
+        [
+            {"can_id": 0x100, "can_mask": 0x7FF, "extended": False},
+            {"can_id": 0x18FF00, "can_mask": 0x1FFFF00, "extended": True},
+        ]
+    )
+    assert bus._recv_internal(timeout=0.05)[1] is True
+    bus.set_filters(
+        [
+            {"can_id": 0x100, "can_mask": 0x7FF, "extended": False},
+            {"can_id": 0x200, "can_mask": 0x7FF, "extended": False},
+        ]
+    )
+    assert bus._recv_internal(timeout=0.05)[1] is False
+    bus.shutdown()
+
+
 def test_single_filter_removes_other_identifier_type_filter(mock_xldriver) -> None:
     bus = can.Bus(channel=0, interface="vector", _testing=True)
     canlib.xldriver.xlCanSetChannelAcceptance.reset_mock()
