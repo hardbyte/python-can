@@ -211,6 +211,119 @@ def test_from_sample_point():
     assert 69 < fd_timing.data_sample_point < 71
 
 
+def test_from_sample_point_keeps_default_ranges():
+    # The limits default to the ISO 11898-1 minimum ranges, so the same clock still
+    # raises for a caller that does not pass a controller's limits (#2083).
+    with pytest.raises(ValueError, match="No suitable bit timings found"):
+        can.BitTiming.from_sample_point(
+            f_clock=160_000_000, bitrate=250_000, sample_point=87.5
+        )
+
+
+@pytest.mark.parametrize(
+    ("f_clock", "bitrate", "sample_point", "limits", "expected"),
+    [
+        # tseg1 = 17 TQ exceeds the strict limit of 16 TQ
+        (
+            80_000_000,
+            125_000,
+            90.0,
+            can.BitTimingLimits(tseg1_max=17),
+            (32, 17, 2),
+        ),
+        # a bit time of 29 TQ exceeds the strict limit of 25 TQ
+        (
+            29_000_000,
+            1_000_000,
+            87.5,
+            can.BitTimingLimits(tseg1_max=256, tseg2_max=128, sjw_max=128),
+            (1, 24, 4),
+        ),
+        # the reported case: STM32G431 FDCAN limits at 160 MHz
+        (
+            160_000_000,
+            250_000,
+            87.5,
+            can.BitTimingLimits(tseg1_max=256, tseg2_max=128, sjw_max=128, brp_max=512),
+            None,
+        ),
+    ],
+)
+def test_from_sample_point_with_controller_limits(
+    f_clock, bitrate, sample_point, limits, expected
+):
+    # Every case raises with the minimum register ranges and is only solved once the
+    # controller's own limits are passed (#2083).
+    with pytest.raises(ValueError, match="No suitable bit timings found"):
+        can.BitTiming.from_sample_point(
+            f_clock=f_clock, bitrate=bitrate, sample_point=sample_point
+        )
+
+    timing = can.BitTiming.from_sample_point(
+        f_clock=f_clock, bitrate=bitrate, sample_point=sample_point, limits=limits
+    )
+    assert timing.bitrate == bitrate
+    if expected is not None:
+        assert (timing.brp, timing.tseg1, timing.tseg2) == expected
+
+
+def test_iterate_from_sample_point_with_controller_limits():
+    solutions = list(
+        can.BitTiming.iterate_from_sample_point(
+            f_clock=160_000_000,
+            bitrate=250_000,
+            sample_point=87.5,
+            limits=can.BitTimingLimits(
+                tseg1_max=256, tseg2_max=128, sjw_max=128, brp_max=512
+            ),
+        )
+    )
+    assert (4, 139, 20) in [(bt.brp, bt.tseg1, bt.tseg2) for bt in solutions]
+
+
+def test_brp_inc_controls_the_prescaler_scan():
+    limits = can.BitTimingLimits(
+        tseg1_max=256, tseg2_max=128, sjw_max=128, brp_max=512, brp_inc=8
+    )
+    solutions = list(
+        can.BitTiming.iterate_from_sample_point(
+            f_clock=160_000_000, bitrate=50_000, sample_point=87.5, limits=limits
+        )
+    )
+    assert solutions
+    assert all((bt.brp - limits.brp_min) % limits.brp_inc == 0 for bt in solutions)
+
+
+def test_brp_min_excludes_the_lower_prescalers():
+    # 29 MHz at 1 Mbit/s fits a single prescaler, so excluding it leaves nothing
+    with pytest.raises(ValueError, match="No suitable bit timings found"):
+        can.BitTiming.from_sample_point(
+            f_clock=29_000_000,
+            bitrate=1_000_000,
+            sample_point=87.5,
+            limits=can.BitTimingLimits(
+                tseg1_max=256, tseg2_max=128, sjw_max=128, brp_min=2, brp_max=512
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tseg1_min": 17, "tseg1_max": 16},
+        {"tseg2_min": 9, "tseg2_max": 8},
+        {"brp_min": 33, "brp_max": 32},
+        {"tseg1_max": 0},
+        {"brp_inc": 0},
+    ],
+)
+def test_bit_timing_limits_reject_invalid_ranges(kwargs):
+    # A limit that describes an empty range can never accept a timing, so it is
+    # refused instead of silently returning "no suitable bit timings" (#2083).
+    with pytest.raises(ValueError):
+        can.BitTimingLimits(**kwargs)
+
+
 def test_iterate_from_sample_point():
     for sp in range(50, 100):
         solutions = list(
