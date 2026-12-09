@@ -482,6 +482,9 @@ class slcanTestCase(unittest.TestCase):
             b"t8000\r",  # standard identifier above 0x7FF
             b"T200000000\r",  # extended identifier above 0x1FFFFFFF
             b"t1232AABB12G4\r",  # a timestamp that is not hex
+            b"t1232AABB+1A2\r",  # a timestamp with a sign
+            b"t1232AABB 1A2\r",  # a timestamp with a space
+            b"t1232AABB1_A2\r",  # a timestamp with an underscore
         ):
             with self.subTest(malformed=malformed):
                 self.serial.set_input_buffer(malformed + valid)

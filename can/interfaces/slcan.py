@@ -4,6 +4,7 @@ Interface for slcan compatible interfaces (win32/linux).
 
 import io
 import logging
+import string as string_module
 import time
 import warnings
 from queue import SimpleQueue
@@ -77,7 +78,10 @@ def _check_frame_line(
     expected = 1 + id_digits + 1 + 2 * data_length
     trailing = string[expected:-1]
     if len(trailing) == _TIMESTAMP_DIGITS:
-        int(trailing, 16)
+        # Checked digit by digit, since int() would also accept a sign, spaces
+        # or underscores.
+        if not all(digit in string_module.hexdigits for digit in trailing):
+            raise ValueError(f"timestamp {trailing!r} is not hex")
     elif trailing or len(string) - 1 != expected:
         raise ValueError(
             f"expected {expected} characters before the terminator, "
