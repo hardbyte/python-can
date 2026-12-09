@@ -411,9 +411,6 @@ class TRCWriter(TextIOMessageWriter):
         self.file.write(message + "\n")
 
     def on_message_received(self, msg: Message) -> None:
-        if self.first_timestamp is None:
-            self.first_timestamp = msg.timestamp
-
         if msg.is_error_frame:
             logger.warning("TRCWriter: Logging error frames is not implemented")
             return
@@ -432,6 +429,10 @@ class TRCWriter(TextIOMessageWriter):
         if msg.is_fd:
             logger.warning("TRCWriter: Logging CAN FD is not implemented")
             return
+
+        # the first written message also sets $STARTTIME
+        if self.first_timestamp is None:
+            self.first_timestamp = msg.timestamp
 
         serialized = self._format_message(msg, channel)
         self.msgnr += 1
