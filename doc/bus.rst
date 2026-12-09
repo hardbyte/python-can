@@ -72,7 +72,8 @@ Example defining two filters, one to pass 11-bit ID ``0x451``, the other to pass
     bus = can.interface.Bus(channel="can0", interface="socketcan", can_filters=filters)
 
 
-See :meth:`~can.BusABC.set_filters` for the implementation.
+See :ref:`filtering_guide` for a more detailed explanation with examples,
+and :meth:`~can.BusABC.set_filters` for the implementation.
 
 .. _listen_only:
 
