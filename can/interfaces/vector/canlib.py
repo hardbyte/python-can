@@ -354,6 +354,7 @@ class VectorBus(BusABC):
         except VectorInitializationError:
             self._time_offset = 0.0
 
+        self._is_filtered = False
         super().__init__(
             channel=channel,
             can_filters=can_filters,
@@ -666,9 +667,10 @@ class VectorBus(BusABC):
 
     def _apply_filters(self, filters: CanFilters | None) -> None:
         # The XL driver keeps one acceptance filter for 11-bit and one for
-        # 29-bit identifiers. Each one is set to the only filter that applies
-        # to its identifier type and left open when none or several apply;
-        # BusABC.recv() checks every received message against all filters.
+        # 29-bit identifiers. Each one gets the filter that applies to its
+        # identifier type, is closed when filters are set but none applies to
+        # it, and is left open when several apply; BusABC.recv() then checks
+        # messages in Python.
         filters_by_range: dict[xldefine.XL_AcceptanceFilter, list[CanFilter]] = {
             xldefine.XL_AcceptanceFilter.XL_CAN_STD: [],
             xldefine.XL_AcceptanceFilter.XL_CAN_EXT: [],
@@ -683,20 +685,30 @@ class VectorBus(BusABC):
                 filters_by_range[xldefine.XL_AcceptanceFilter.XL_CAN_EXT].append(
                     can_filter
                 )
+        closed = {
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD: (0xFFF, 0xFFF),
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT: (0xFFFFFFFF, 0xFFFFFFFF),
+        }
 
+        self._is_filtered = False
         try:
             for id_range, range_filters in filters_by_range.items():
-                code, mask = (
-                    (range_filters[0]["can_id"], range_filters[0]["can_mask"])
-                    if len(range_filters) == 1
-                    else (0x0, 0x0)
-                )
+                if filters and not range_filters:
+                    code, mask = closed[id_range]
+                elif len(range_filters) == 1:
+                    code = range_filters[0]["can_id"]
+                    mask = range_filters[0]["can_mask"]
+                else:
+                    code, mask = 0x0, 0x0
                 self.xldriver.xlCanSetChannelAcceptance(
                     self.port_handle, self.mask, code, mask, id_range
                 )
         except VectorOperationError as exception:
             LOG.warning("Could not set filters: %s", exception)
         else:
+            self._is_filtered = all(
+                len(range_filters) <= 1 for range_filters in filters_by_range.values()
+            )
             return
 
         # fallback: reset filters
@@ -733,14 +745,11 @@ class VectorBus(BusABC):
                     raise
             else:
                 if msg:
-                    # the driver filter is not exact (see _apply_filters, and
-                    # with several ports it can deliver messages it blocks),
-                    # so BusABC.recv() checks the filters in Python
-                    return msg, False
+                    return msg, self._is_filtered
 
             # if no message was received, wait or return on timeout
             if end_time is not None and time.time() > end_time:
-                return None, False
+                return None, self._is_filtered
 
             if HAS_EVENTS:
                 # Wait for receive event to occur

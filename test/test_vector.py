@@ -718,25 +718,22 @@ def test_receive_mocked(mock_xldriver) -> None:
     can.interfaces.vector.canlib.xldriver.xlCanReceive.assert_not_called()
 
 
-def test_single_filter_applies_to_other_identifier_type(mock_xldriver) -> None:
-    # the XL driver filters 11-bit and 29-bit identifiers independently, so a
-    # message of the other identifier type passes a single hardware filter
+def test_several_filters_for_one_identifier_type_check_in_python(
+    mock_xldriver,
+) -> None:
+    # the driver keeps one filter per identifier type, so with two 11-bit
+    # filters it stays open and recv() checks the filters in Python
     bus = can.Bus(channel=0, interface="vector", _testing=True)
-    cases = [
-        ({"can_id": 0x8, "can_mask": 0xFF, "extended": True}, 0x008, False),
-        ({"can_id": 0x8, "can_mask": 0xFF, "extended": False}, 0x1008, True),
-        ({"can_id": 0x8, "can_mask": 0xFF}, 0x1234, True),
-    ]
-    for can_filter, arbitration_id, is_extended_id in cases:
-        bus.set_filters([can_filter])
-        canlib.xldriver.xlReceive = Mock(
-            side_effect=_xl_receive_message(arbitration_id, is_extended_id)
-        )
-        assert bus.recv(timeout=0.05) is None, (can_filter, is_extended_id)
-
-    bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
-    canlib.xldriver.xlReceive = Mock(side_effect=_xl_receive_message(0x1008, True))
-    assert bus.recv(timeout=0.05).arbitration_id == 0x1008
+    bus.set_filters(
+        [
+            {"can_id": 0x100, "can_mask": 0x7FF, "extended": False},
+            {"can_id": 0x200, "can_mask": 0x7FF, "extended": False},
+        ]
+    )
+    canlib.xldriver.xlReceive = Mock(side_effect=_xl_receive_message(0x300, False))
+    assert bus.recv(timeout=0.05) is None
+    canlib.xldriver.xlReceive = Mock(side_effect=_xl_receive_message(0x200, False))
+    assert bus.recv(timeout=0.05).arbitration_id == 0x200
     bus.shutdown()
 
 
@@ -746,7 +743,11 @@ def test_single_filter_removes_other_identifier_type_filter(mock_xldriver) -> No
     bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
     assert canlib.xldriver.xlCanSetChannelAcceptance.call_args_list == [
         call(
-            bus.port_handle, bus.mask, 0x0, 0x0, xldefine.XL_AcceptanceFilter.XL_CAN_STD
+            bus.port_handle,
+            bus.mask,
+            0xFFF,
+            0xFFF,
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD,
         ),
         call(
             bus.port_handle,
@@ -765,6 +766,20 @@ def test_single_filter_removes_other_identifier_type_filter(mock_xldriver) -> No
             0x123,
             0x7FF,
             xldefine.XL_AcceptanceFilter.XL_CAN_STD,
+        ),
+        call(
+            bus.port_handle,
+            bus.mask,
+            0xFFFFFFFF,
+            0xFFFFFFFF,
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT,
+        ),
+    ]
+    canlib.xldriver.xlCanSetChannelAcceptance.reset_mock()
+    bus.set_filters(None)
+    assert canlib.xldriver.xlCanSetChannelAcceptance.call_args_list == [
+        call(
+            bus.port_handle, bus.mask, 0x0, 0x0, xldefine.XL_AcceptanceFilter.XL_CAN_STD
         ),
         call(
             bus.port_handle, bus.mask, 0x0, 0x0, xldefine.XL_AcceptanceFilter.XL_CAN_EXT
