@@ -1,0 +1,1 @@
+Fixed ``ASCWriter`` measuring the message offsets from the full start time while the header only holds milliseconds, which made absolute timestamps read back up to 1 ms early.
