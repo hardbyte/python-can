@@ -28,7 +28,7 @@ from can import (
     CanProtocol,
     Message,
 )
-from can.typechecking import AutoDetectedConfig, CanFilters
+from can.typechecking import AutoDetectedConfig, CanFilter, CanFilters
 from can.util import (
     check_or_adjust_timing_clock,
     deprecated_args_alias,
@@ -666,37 +666,52 @@ class VectorBus(BusABC):
                 )
 
     def _apply_filters(self, filters: CanFilters | None) -> None:
-        if filters:
-            # Only up to one filter per ID type allowed
-            if len(filters) == 1 or (
-                len(filters) == 2
-                and filters[0].get("extended") != filters[1].get("extended")
-            ):
-                try:
-                    for can_filter in filters:
-                        self.xldriver.xlCanSetChannelAcceptance(
-                            self.port_handle,
-                            self.mask,
-                            can_filter["can_id"],
-                            can_filter["can_mask"],
-                            (
-                                xldefine.XL_AcceptanceFilter.XL_CAN_EXT
-                                if can_filter.get("extended")
-                                else xldefine.XL_AcceptanceFilter.XL_CAN_STD
-                            ),
-                        )
-                except VectorOperationError as exception:
-                    LOG.warning("Could not set filters: %s", exception)
-                    # go to fallback
+        # The XL driver keeps one acceptance filter for 11-bit and one for
+        # 29-bit identifiers. Each one gets the filter that applies to its
+        # identifier type, is closed when filters are set but none applies to
+        # it, and is left open when several apply; BusABC.recv() then checks
+        # messages in Python.
+        filters_by_range: dict[xldefine.XL_AcceptanceFilter, list[CanFilter]] = {
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD: [],
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT: [],
+        }
+        for can_filter in filters or ():
+            extended = can_filter.get("extended")
+            if extended is None or not extended:
+                filters_by_range[xldefine.XL_AcceptanceFilter.XL_CAN_STD].append(
+                    can_filter
+                )
+            if extended is None or extended:
+                filters_by_range[xldefine.XL_AcceptanceFilter.XL_CAN_EXT].append(
+                    can_filter
+                )
+        closed = {
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD: (0xFFF, 0xFFF),
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT: (0xFFFFFFFF, 0xFFFFFFFF),
+        }
+
+        self._is_filtered = False
+        try:
+            for id_range, range_filters in filters_by_range.items():
+                if filters and not range_filters:
+                    code, mask = closed[id_range]
+                elif len(range_filters) == 1:
+                    code = range_filters[0]["can_id"]
+                    mask = range_filters[0]["can_mask"]
                 else:
-                    self._is_filtered = True
-                    return
-            else:
-                LOG.warning("Only up to one filter per extended or standard ID allowed")
-                # go to fallback
+                    code, mask = 0x0, 0x0
+                self.xldriver.xlCanSetChannelAcceptance(
+                    self.port_handle, self.mask, code, mask, id_range
+                )
+        except VectorOperationError as exception:
+            LOG.warning("Could not set filters: %s", exception)
+        else:
+            self._is_filtered = all(
+                len(range_filters) <= 1 for range_filters in filters_by_range.values()
+            )
+            return
 
         # fallback: reset filters
-        self._is_filtered = False
         try:
             self.xldriver.xlCanSetChannelAcceptance(
                 self.port_handle,
