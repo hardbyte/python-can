@@ -220,9 +220,13 @@ class ASCReader(TextIOMessageReader):
                 msg_kwargs["is_remote_frame"] = True
                 remote_data = rest_of_message.split()
                 if len(remote_data) > 1:
-                    dlc_str = remote_data[1]
-                    if dlc_str.isdigit():
-                        msg_kwargs["dlc"] = int(dlc_str, self._converted_base)
+                    try:
+                        dlc = int(remote_data[1], self._converted_base)
+                    except ValueError:
+                        pass  # no DLC, the line goes on with "Length = ..."
+                    else:
+                        # a raw DLC of 9 to 15 still requests 8 bytes
+                        msg_kwargs["dlc"] = min(8, dlc)
             else:
                 # Classic CAN Message
                 try:
