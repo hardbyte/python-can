@@ -1,0 +1,1 @@
+Fixed ``ASCReader`` reading the DLC of Classical CAN remote frames: a raw DLC of 9 to 15 is now read as 8, and hex DLCs ``A`` to ``F`` are no longer dropped.
