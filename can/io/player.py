@@ -64,7 +64,7 @@ def _decompress(filename: StringPathLike, **kwargs: Any) -> MessageReader:
     Return the suffix and io object of the decompressed file.
     """
     suffixes = pathlib.Path(filename).suffixes
-    if len(suffixes) != 2:
+    if len(suffixes) < 2:
         raise ValueError(
             f"No read support for unknown log format \"{''.join(suffixes)}\""
         )
@@ -77,7 +77,9 @@ def _decompress(filename: StringPathLike, **kwargs: Any) -> MessageReader:
     elif issubclass(reader_type, BinaryIOMessageReader):
         return reader_type(gzip.open(filename, mode="rb"), **kwargs)
 
-    raise ValueError(f"No read support for unknown log format \"{''.join(suffixes)}\"")
+    raise ValueError(
+        f"No read support for unknown log format \"{''.join(suffixes[-2:])}\""
+    )
 
 
 def LogReader(filename: StringPathLike, **kwargs: Any) -> MessageReader:  # noqa: N802
@@ -121,7 +123,7 @@ def LogReader(filename: StringPathLike, **kwargs: Any) -> MessageReader:  # noqa
 
     suffix = pathlib.PurePath(filename).suffix.lower()
     if suffix == ".gz":
-        return _decompress(filename)
+        return _decompress(filename, **kwargs)
 
     reader_type = _get_logger_for_suffix(suffix)
     return reader_type(file=filename, **kwargs)

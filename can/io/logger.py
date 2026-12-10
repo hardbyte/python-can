@@ -78,7 +78,7 @@ def _compress(filename: StringPathLike, **kwargs: Any) -> FileIOMessageWriter[An
     File will automatically recompress upon close.
     """
     suffixes = pathlib.Path(filename).suffixes
-    if len(suffixes) != 2:
+    if len(suffixes) < 2:
         raise ValueError(
             f"No write support for unknown log format \"{''.join(suffixes)}\""
         ) from None
