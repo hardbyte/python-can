@@ -74,6 +74,13 @@ CAN_FD_MSG_64_STRUCT = struct.Struct("<BBBBLLLLLLLHBBL")
 # channel, length, flags, ecc, position, dlc, frame length, id, flags ext, data
 CAN_ERROR_EXT_STRUCT = struct.Struct("<HHLBBBxLLH2x8s")
 
+# channel, dlc, valid payload length of data, ecc, flags, flags ext, FD flags,
+# offset if extDataOffset is used, arbitration id, frame length,
+# bit rate used in arbitration phase, bit rate used in data phase,
+# time offset of brs field, time offset of crc delimiter field, crc,
+# error position
+CAN_FD_ERROR_64_STRUCT = struct.Struct("<BBBBHHHBxLLLLLLLH2x")
+
 # commented event type, foreground color, background color, relocatable,
 # group name length, marker name length, description length
 GLOBAL_MARKER_STRUCT = struct.Struct("<LLL3xBLLL12x")
@@ -86,6 +93,7 @@ CAN_MESSAGE2 = 86
 GLOBAL_MARKER = 96
 CAN_FD_MESSAGE = 100
 CAN_FD_MESSAGE_64 = 101
+CAN_FD_ERROR_64 = 104
 
 NO_COMPRESSION = 0
 ZLIB_DEFLATE = 2
@@ -229,12 +237,15 @@ class BLFReader(BinaryIOMessageReader):
         unpack_can_fd_64_msg = CAN_FD_MSG_64_STRUCT.unpack_from
         can_fd_64_msg_size = CAN_FD_MSG_64_STRUCT.size
         unpack_can_error_ext = CAN_ERROR_EXT_STRUCT.unpack_from
+        unpack_can_fd_error_64 = CAN_FD_ERROR_64_STRUCT.unpack_from
+        can_fd_error_64_size = CAN_FD_ERROR_64_STRUCT.size
         payload_sizes = {
             CAN_MESSAGE: CAN_MSG_STRUCT.size,
             CAN_MESSAGE2: CAN_MSG_STRUCT.size,
             CAN_ERROR_EXT: CAN_ERROR_EXT_STRUCT.size,
             CAN_FD_MESSAGE: CAN_FD_MSG_STRUCT.size,
             CAN_FD_MESSAGE_64: can_fd_64_msg_size,
+            CAN_FD_ERROR_64: can_fd_error_64_size,
         }
 
         start_timestamp = self.start_timestamp
@@ -390,6 +401,32 @@ class BLFReader(BinaryIOMessageReader):
                     is_rx=not direction,
                     bitrate_switch=bool(fd_flags & 0x2000),
                     error_state_indicator=bool(fd_flags & 0x4000),
+                    dlc=dlc2len(dlc),
+                    data=msg_data,
+                    channel=channel - 1,
+                )
+            elif obj_type == CAN_FD_ERROR_64:
+                members = unpack_can_fd_error_64(data, pos)
+                channel, dlc, valid_bytes = members[:3]
+                fd_flags, ext_data_offset, can_id = members[6:9]
+
+                data_field_length = min(
+                    valid_bytes,
+                    (ext_data_offset or obj_size) - header_size - can_fd_error_64_size,
+                )
+                msg_data_offset = pos + can_fd_error_64_size
+                msg_data = data[msg_data_offset : msg_data_offset + data_field_length]
+                msg_data = msg_data.ljust(valid_bytes, b"\x00")
+                is_fd = bool(fd_flags & 0x80) or valid_bytes > 8
+
+                yield Message(
+                    timestamp=timestamp,
+                    is_error_frame=True,
+                    arbitration_id=can_id & 0x1FFFFFFF,
+                    is_extended_id=bool(can_id & CAN_MSG_EXT),
+                    is_fd=is_fd,
+                    bitrate_switch=is_fd and bool(fd_flags & 0x40),
+                    error_state_indicator=is_fd and bool(fd_flags & 0x20),
                     dlc=dlc2len(dlc),
                     data=msg_data,
                     channel=channel - 1,
