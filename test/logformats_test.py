@@ -12,6 +12,7 @@ comments.
 TODO: correctly set preserves_channel and adds_default_channel
 """
 
+import gzip
 import locale
 import logging
 import os
@@ -121,6 +122,86 @@ class ReaderWriterExtensionTest(unittest.TestCase):
         except NotImplementedError:
             if asammdf is not None:
                 raise
+
+    @parameterized.expand(
+        [
+            (".asc", can.ASCWriter, can.ASCReader),
+            (".csv", can.CSVWriter, can.CSVReader),
+            (".log", can.CanutilsLogWriter, can.CanutilsLogReader),
+            (".trc", can.TRCWriter, can.TRCReader),
+        ]
+    )
+    def test_gzip_multi_dot_filename(self, suffix, writer_cls, reader_cls):
+        msg = can.Message(
+            timestamp=1_700_000_000.5,
+            arbitration_id=0x123,
+            is_extended_id=False,
+            data=b"\x01\x02",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for name in (
+                f"2026.12.10.drive{suffix}.gz",
+                f"can.msg.ext{suffix.upper()}.GZ",
+            ):
+                path = Path(directory) / name
+                with can.Logger(path) as writer:
+                    self.assertIs(type(writer), writer_cls)
+                    writer.on_message_received(msg)
+                with can.LogReader(path) as reader:
+                    self.assertIs(type(reader), reader_cls)
+                    (actual,) = list(reader)
+                self.assertEqual(actual.arbitration_id, msg.arbitration_id)
+                self.assertEqual(actual.data, msg.data)
+
+    def test_gzip_multi_dot_blf_read(self):
+        msg = can.Message(
+            timestamp=100.0,
+            arbitration_id=0x123,
+            is_extended_id=False,
+            data=b"\x01\x02",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            blf_path = Path(directory) / "capture.blf"
+            with can.BLFWriter(blf_path) as writer:
+                writer.on_message_received(msg)
+            gz_path = Path(directory) / "2026.12.10.capture.blf.gz"
+            with open(blf_path, "rb") as src, gzip.open(gz_path, "wb") as dst:
+                dst.write(src.read())
+            with can.LogReader(gz_path) as reader:
+                self.assertIs(type(reader), can.BLFReader)
+                (actual,) = list(reader)
+            self.assertEqual(actual.arbitration_id, msg.arbitration_id)
+            self.assertEqual(actual.data, msg.data)
+
+    def test_gzip_multi_dot_unsupported_formats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for factory in (can.Logger, can.LogReader):
+                with self.assertRaisesRegex(ValueError, r'"\.gz"'):
+                    factory(Path(directory) / "only.gz")
+                with self.assertRaisesRegex(ValueError, r'"\.unknown"'):
+                    factory(Path(directory) / "2026.12.10.unknown.gz")
+            with self.assertRaisesRegex(ValueError, r'"\.db\.gz"'):
+                can.LogReader(Path(directory) / "2026.12.10.capture.db.gz")
+            with self.assertRaisesRegex(ValueError, r"\.db"):
+                can.Logger(Path(directory) / "2026.12.10.capture.db.gz")
+            with self.assertRaisesRegex(ValueError, r"\.blf"):
+                can.Logger(Path(directory) / "2026.12.10.capture.blf.gz")
+
+    def test_logreader_gzip_forwards_kwargs(self):
+        msg = can.Message(
+            timestamp=1_700_000_000.5,
+            arbitration_id=0x123,
+            is_extended_id=False,
+            data=b"\x01\x02",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("capture.asc.gz", "2026.12.10.capture.asc.gz"):
+                path = Path(directory) / name
+                with can.Logger(path) as writer:
+                    writer.on_message_received(msg)
+                with can.LogReader(path, relative_timestamp=False) as reader:
+                    (actual,) = list(reader)
+                self.assertAlmostEqual(actual.timestamp, msg.timestamp, delta=0.001)
 
 
 class ReaderWriterTest(unittest.TestCase, ComparingMessagesTestCase, metaclass=ABCMeta):
