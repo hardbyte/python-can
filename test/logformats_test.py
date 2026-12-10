@@ -769,6 +769,14 @@ class TestAscFileFormat(ReaderWriterTest):
         self.assertEqual(msg.dlc, 8)
         self.assertEqual(msg.data, bytearray([0x55, 0xAA, 1, 2, 3, 4, 5, 6]))
 
+    def test_read_can_remote_dlc_greater_than_8(self):
+        msg_list = self._read_log_file("issue_1299.asc")
+        # A Classical CAN remote frame with a raw DLC of 9 to 15 requests 8 bytes
+        for msg, arbitration_id in zip(msg_list[4:], (0x400, 0x401), strict=True):
+            self.assertEqual(msg.arbitration_id, arbitration_id)
+            self.assertTrue(msg.is_remote_frame)
+            self.assertEqual(msg.dlc, 8)
+
     def test_read_error_frame_channel(self):
         # gh-issue 1578
         err_frame = can.Message(is_error_frame=True, channel=4)
