@@ -13,6 +13,7 @@ A form of CAN interface is also required.
    :maxdepth: 2
 
    bus
+   filtering
    message
    notifier
    file_io

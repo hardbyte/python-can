@@ -44,21 +44,25 @@ Standard and extended frames
 ----------------------------
 
 The optional ``extended`` key restricts a filter to 11-bit (``False``) or
-29-bit (``True``) identifiers. If it is left out, the filter looks only at
-the arbitration ID and mask, so a standard and an extended frame with the same ID
-both match:
+29-bit (``True``) identifiers. If it is left out, the filter matches standard
+and extended frames alike, and the mask is applied to the full arbitration ID,
+which has 29 bits for an extended frame. Bits that are ``0`` in the mask are
+ignored here too, so a filter written with an 11-bit mask also passes extended
+frames far outside its range, as long as their masked bits match:
 
 .. code-block:: python
 
     import can
 
-    # Only standard (11-bit) frames in 0x120..0x12F
+    # Only standard (11-bit) frames 0x120..0x12F
     filters = [{"can_id": 0x120, "can_mask": 0x7F0, "extended": False}]
 
-    # Standard *and* extended frames whose ID matches
+    # Standard frames 0x120..0x12F, plus every extended frame with
+    # ID & 0x7F0 == 0x120, such as 0x925 or 0x1ABCD123
     filters = [{"can_id": 0x120, "can_mask": 0x7F0}]
 
-When filtering extended frames use a 29-bit mask, for example ``0x1FFFFFFF`` to match one exact ID.
+To filter extended frames, set ``"extended": True`` and use a 29-bit mask,
+for example ``0x1FFFFFFF`` to match one exact ID.
 
 
 Using several filters
@@ -76,8 +80,8 @@ combined with a logical OR:
         {"can_id": 0xA0000, "can_mask": 0x1FFFFFFF, "extended": True},  # exactly 0xA0000
     ]
     with can.Bus(interface="virtual", channel="demo", can_filters=filters) as bus:
-        for msg in bus:
-            print(msg)
+        msg = bus.recv(timeout=1.0)  # None if no matching frame arrives within 1 s
+        print(msg)
 
 Filters can be passed when creating the bus (``can_filters=``), or changed later with
 :meth:`~can.BusABC.set_filters`. Calling ``set_filters()`` without arguments, or with an

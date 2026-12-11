@@ -42,7 +42,6 @@ Contents:
    installation
    configuration
    api
-   filtering
    interfaces
    virtual-interfaces
    plugin-interface
