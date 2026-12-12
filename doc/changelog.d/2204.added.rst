@@ -1,0 +1,1 @@
+Write CAN FD frames and remote frames in ``TRCWriter`` instead of dropping them.

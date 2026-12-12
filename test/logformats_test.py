@@ -1814,13 +1814,15 @@ class TestTrcFileFormatBase(ReaderWriterTest):
         case itself by a *del* statement in at the end of the file.
     """
 
+    supports_fd = True
+
     def _setup_instance(self):
         super()._setup_instance_helper(
             can.TRCWriter,
             can.TRCReader,
-            check_remote_frames=False,
+            check_remote_frames=True,
             check_error_frames=False,
-            check_fd=False,
+            check_fd=self.supports_fd,
             check_comments=False,
             preserves_channel=False,
             allowed_timestamp_delta=0.001,
@@ -1835,6 +1837,29 @@ class TestTrcFileFormatBase(ReaderWriterTest):
 
 class TestTrcFileFormatGen(TestTrcFileFormatBase):
     """Generic tests for can.TRCWriter and can.TRCReader with different file versions"""
+
+    def test_fd_and_remote_frame_types(self):
+        messages = [
+            can.Message(is_fd=True, data=bytes(12)),
+            can.Message(is_fd=True, bitrate_switch=True, data=bytes(64)),
+            can.Message(
+                is_fd=True,
+                bitrate_switch=True,
+                error_state_indicator=True,
+                data=bytes(8),
+            ),
+            can.Message(is_fd=True, error_state_indicator=True, data=bytes(8)),
+            can.Message(is_remote_frame=True, dlc=4),
+        ]
+        with can.TRCWriter(self.test_file_name) as writer:
+            for msg in messages:
+                writer.on_message_received(msg)
+
+        with open(self.test_file_name, encoding="utf-8") as file:
+            rows = [line.split() for line in file if not line.startswith(";")]
+        self.assertEqual([row[2] for row in rows], ["FD", "FB", "FE", "BI", "RR"])
+        # CAN FD rows hold the data length code, not the number of bytes
+        self.assertEqual([row[7] for row in rows], ["9", "15", "8", "8", "4"])
 
     def test_can_message(self):
         start_time = 1506809173.191  # 30.09.2017 22:06:13.191.000 as timestamp
@@ -2004,6 +2029,8 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
 
 class TestTrcFileFormatV1_0(TestTrcFileFormatBase):
     """Tests can.TRCWriter and can.TRCReader with file version 1.0"""
+
+    supports_fd = False
 
     @staticmethod
     def Writer(filename):
