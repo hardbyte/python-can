@@ -26,18 +26,23 @@ class Printer(TextIOMessageWriter):
 
     def __init__(
         self,
-        file: StringPathLike | TextIO | TextIOWrapper = sys.stdout,
+        file: StringPathLike | TextIO | TextIOWrapper | None = None,
         append: bool = False,
         **kwargs: Any,
     ) -> None:
         """
         :param file: An optional path-like object or a file-like object to "print"
-                     to instead of writing to standard out (stdout).
+                     to instead of writing to standard out (stdout). If ``None``,
+                     the current :data:`sys.stdout` is used.
                      If this is a file-like object, it has to be opened in text
                      write mode, not binary write mode.
         :param append: If set to `True` messages, are appended to the file,
                        else the file is truncated
         """
+        # resolve stdout at call time, so a redirected sys.stdout is used and not closed
+        if file is None:
+            file = sys.stdout
+        self.write_to_file = file is not sys.stdout
         super().__init__(file, mode="a" if append else "w")
 
     def on_message_received(self, msg: Message) -> None:
@@ -45,10 +50,10 @@ class Printer(TextIOMessageWriter):
 
     def file_size(self) -> int:
         """Return an estimate of the current file size in bytes."""
-        if self.file is not sys.stdout:
+        if self.write_to_file:
             return self.file.tell()
         return 0
 
     def stop(self) -> None:
-        if self.file is not sys.stdout:
+        if self.write_to_file:
             super().stop()

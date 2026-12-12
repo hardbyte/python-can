@@ -1804,6 +1804,18 @@ class TestPrinter(unittest.TestCase):
                 for message in self.messages:
                     printer(message)
 
+    def test_uses_current_stdout(self):
+        previous_stdout = sys.stdout
+        buffer = StringIO()
+        with patch.object(sys, "stdout", buffer):
+            printer = can.Printer()
+            self.assertIs(printer.file, buffer)
+            printer(can.Message(arbitration_id=0x123, data=b"\x01"))
+            printer.stop()
+        self.assertFalse(previous_stdout.closed)
+        self.assertFalse(buffer.closed)
+        self.assertIn("ID: 00000123", buffer.getvalue())
+
 
 class TestTrcFileFormatBase(ReaderWriterTest):
     """
