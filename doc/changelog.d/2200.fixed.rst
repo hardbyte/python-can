@@ -1,1 +1,1 @@
-Fixed ``ASCWriter`` measuring the message offsets from the full start time while the header only holds milliseconds, which made absolute timestamps read back up to 1 ms early.
+Fixed ``ASCWriter`` measuring the message offsets from the full start time while the header only holds milliseconds, which made absolute timestamps read back up to 1 ms early. Files written from now on keep the sub-millisecond part of the first timestamp in its offset, so with ``relative_timestamp=True`` the first message can read back as e.g. ``0.0009`` instead of ``0.0``.
