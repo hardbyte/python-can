@@ -1,0 +1,1 @@
+``PcanBus`` on macOS no longer puts timestamps behind the wall clock by the time the Mac has slept since boot. The epoch offset now comes from the same uptime clock as the PCBUSB timestamps and is updated on every receive, so the ``uptime`` package is no longer needed on macOS.
