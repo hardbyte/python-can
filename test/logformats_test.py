@@ -1857,7 +1857,7 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
 
         with open(self.test_file_name, encoding="utf-8") as file:
             rows = [line.split() for line in file if not line.startswith(";")]
-        self.assertEqual([row[2] for row in rows], ["FD", "FB", "FE", "BI", "RR"])
+        self.assertEqual([row[2] for row in rows], ["FD", "FB", "BI", "FE", "RR"])
         # CAN FD rows hold the data length code, not the number of bytes
         self.assertEqual([row[7] for row in rows], ["9", "15", "8", "8", "4"])
 
@@ -1964,6 +1964,27 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
                 [msg.channel for msg in actual],
                 [msg.channel for msg in expected_messages],
             )
+
+    @parameterized.expand(
+        [
+            ("FD", False, False),
+            ("FB", True, False),
+            ("FE", False, True),
+            ("BI", True, True),
+        ]
+    )
+    def test_v2_fd_flags(self, type_, brs, esi):
+        trace = StringIO(
+            ";$FILEVERSION=2.1\n"
+            ";$STARTTIME=44548.0\n"
+            ";$COLUMNS=N,O,T,B,I,d,R,L,D\n"
+            f"1 0.000 {type_} 1 0123 Rx - 8 00 01 02 03 04 05 06 07\n"
+        )
+        with can.TRCReader(trace) as reader:
+            (msg,) = list(reader)
+        self.assertTrue(msg.is_fd)
+        self.assertEqual(msg.bitrate_switch, brs)
+        self.assertEqual(msg.error_state_indicator, esi)
 
     @parameterized.expand(
         [

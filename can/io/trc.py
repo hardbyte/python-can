@@ -214,7 +214,7 @@ class TRCReader(TextIOMessageReader):
         if msg.dlc and not msg.is_remote_frame:
             msg.data = bytearray.fromhex(cols[self.columns["D"]])
         msg.is_rx = cols[self.columns["d"]] == "Rx"
-        msg.bitrate_switch = type_ in {"FB", "FE"}
+        msg.bitrate_switch = type_ in {"FB", "BI"}
         msg.error_state_indicator = type_ in {"FE", "BI"}
 
         return msg
@@ -396,8 +396,8 @@ class TRCWriter(TextIOMessageWriter):
         if not msg.is_fd:
             return "DT"
         if msg.bitrate_switch:
-            return "FE" if msg.error_state_indicator else "FB"
-        return "BI" if msg.error_state_indicator else "FD"
+            return "BI" if msg.error_state_indicator else "FB"
+        return "FE" if msg.error_state_indicator else "FD"
 
     def _format_message_init(self, msg: Message, channel: int) -> str:
         if self.file_version == TRCFileVersion.V1_0:
