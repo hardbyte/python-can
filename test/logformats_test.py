@@ -122,6 +122,28 @@ class ReaderWriterExtensionTest(unittest.TestCase):
             if asammdf is not None:
                 raise
 
+    def test_gzip_multi_dot_filename(self):
+        msg = can.Message(timestamp=1_700_000_000.5, arbitration_id=0x123, data=b"\x01")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "2026.12.10.drive.asc.gz"
+            with can.Logger(path) as writer:
+                writer.on_message_received(msg)
+            with can.LogReader(path) as reader:
+                (actual,) = list(reader)
+            self.assertEqual(actual.data, msg.data)
+            with self.assertRaisesRegex(ValueError, r'"\.db\.gz"'):
+                can.LogReader(Path(directory) / "2026.12.10.capture.db.gz")
+
+    def test_logreader_gzip_forwards_kwargs(self):
+        msg = can.Message(timestamp=1_700_000_000.5, arbitration_id=0x123, data=b"\x01")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.asc.gz"
+            with can.Logger(path) as writer:
+                writer.on_message_received(msg)
+            with can.LogReader(path, relative_timestamp=False) as reader:
+                (actual,) = list(reader)
+            self.assertAlmostEqual(actual.timestamp, msg.timestamp, delta=0.001)
+
 
 class ReaderWriterTest(unittest.TestCase, ComparingMessagesTestCase, metaclass=ABCMeta):
     """Tests a pair of writer and reader by writing all data first and
