@@ -417,7 +417,7 @@ class BLFReader(BinaryIOMessageReader):
                 msg_data_offset = pos + can_fd_error_64_size
                 msg_data = data[msg_data_offset : msg_data_offset + data_field_length]
                 msg_data = msg_data.ljust(valid_bytes, b"\x00")
-                is_fd = bool(fd_flags & 0x80) or valid_bytes > 8
+                is_fd = bool(fd_flags & EDL) or valid_bytes > 8
 
                 yield Message(
                     timestamp=timestamp,
@@ -425,9 +425,9 @@ class BLFReader(BinaryIOMessageReader):
                     arbitration_id=can_id & 0x1FFFFFFF,
                     is_extended_id=bool(can_id & CAN_MSG_EXT),
                     is_fd=is_fd,
-                    bitrate_switch=is_fd and bool(fd_flags & 0x40),
-                    error_state_indicator=is_fd and bool(fd_flags & 0x20),
-                    dlc=dlc2len(dlc),
+                    bitrate_switch=is_fd and bool(fd_flags & BRS),
+                    error_state_indicator=is_fd and bool(fd_flags & ESI),
+                    dlc=dlc2len(dlc) if is_fd else min(dlc, 8),
                     data=msg_data,
                     channel=channel - 1,
                 )
