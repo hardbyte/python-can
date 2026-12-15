@@ -1,0 +1,1 @@
+Added `python-can-canhive <https://github.com/RahulP5/canhive-releases>`_ (CANHIVE USB CAN FD interfaces and virtual CAN buses on Windows) to the interface plugin list and as an optional dependency.
