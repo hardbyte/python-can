@@ -1,0 +1,1 @@
+``can.Printer()`` now writes to the current ``sys.stdout`` instead of the one that was set when python-can was imported, and ``stop()`` no longer closes that earlier stream when ``sys.stdout`` has been redirected, e.g. with ``contextlib.redirect_stdout``.
