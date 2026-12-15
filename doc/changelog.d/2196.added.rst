@@ -1,0 +1,1 @@
+Added a :ref:`filtering_guide` documentation page that explains how CAN filters match, with worked examples.
