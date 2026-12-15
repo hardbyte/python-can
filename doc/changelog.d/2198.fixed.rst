@@ -1,0 +1,1 @@
+Dropped slcan frame lines whose length does not match their identifier, DLC and data, or whose identifier is out of range, instead of reading them as a different frame.

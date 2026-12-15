@@ -476,6 +476,15 @@ class slcanTestCase(unittest.TestCase):
             b"t123X\r",  # invalid DLC
             b"t123\r",  # no DLC
             b"R12\r",  # cut short inside the identifier
+            b"t2320102\r",  # t12320102 with a digit of the identifier lost
+            b"t1231AAt4561BB\r",  # two frames joined by a lost terminator
+            b"t1233010203040506\r",  # more data than the DLC says
+            b"t8000\r",  # standard identifier above 0x7FF
+            b"T200000000\r",  # extended identifier above 0x1FFFFFFF
+            b"t1232AABB12G4\r",  # a timestamp that is not hex
+            b"t1232AABB+1A2\r",  # a timestamp with a sign
+            b"t1232AABB 1A2\r",  # a timestamp with a space
+            b"t1232AABB1_A2\r",  # a timestamp with an underscore
         ):
             with self.subTest(malformed=malformed):
                 self.serial.set_input_buffer(malformed + valid)
@@ -485,6 +494,14 @@ class slcanTestCase(unittest.TestCase):
                 self.assertEqual(msg.arbitration_id, 0x456)
                 self.assertEqual(msg.dlc, 3)
                 self.assertSequenceEqual(msg.data, [0x11, 0x22, 0x33])
+
+    def test_recv_frame_with_timestamp(self):
+        self.serial.set_input_buffer(b"t1232AABB1A2B\r")
+        msg = self.bus.recv(TIMEOUT)
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.arbitration_id, 0x123)
+        self.assertEqual(msg.dlc, 2)
+        self.assertSequenceEqual(msg.data, [0xAA, 0xBB])
 
     def test_version(self):
         hw_ver, sw_ver = self.bus.get_version(0)
