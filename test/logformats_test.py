@@ -825,6 +825,16 @@ class TestAscFileFormat(ReaderWriterTest):
             (read_msg,) = list(reader)
         self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=0.001)
 
+    def test_write_sub_millisecond_start(self):
+        # the header only holds milliseconds, so the offsets must keep the rest
+        msg = can.Message(timestamp=1_700_000_000.1239, arbitration_id=0x123, data=b"h")
+        with can.ASCWriter(self.test_file_name) as writer:
+            writer.on_message_received(msg)
+
+        with can.ASCReader(self.test_file_name, relative_timestamp=False) as reader:
+            (read_msg,) = list(reader)
+        self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=1e-6)
+
     def test_write(self):
         tz = asc._LOCAL_TZ
         with patch("can.io.asc.datetime") as mock_datetime:

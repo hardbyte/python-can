@@ -524,6 +524,10 @@ class ASCWriter(TextIOMessageWriter):
 
             start_time = datetime.fromtimestamp(self.last_timestamp, tz=self._timezone)
             formatted_date = self._format_header_datetime(start_time)
+            # the header only holds milliseconds, so measure the offsets from that
+            self.started = self.last_timestamp = start_time.replace(
+                microsecond=start_time.microsecond // 1000 * 1000
+            ).timestamp()
 
             self.file.write(f"Begin Triggerblock {formatted_date}\n")
             self.header_written = True
