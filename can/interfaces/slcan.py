@@ -66,9 +66,9 @@ def _check_frame_line(
     one that reads as the first alone.
 
     :raises ValueError:
-        If the identifier is out of range, or the line holds more or fewer
-        characters than its identifier, DLC and data account for, other than an
-        optional timestamp.
+        If the identifier is out of range, or the line holds more characters
+        than its identifier, DLC and data account for, other than an optional
+        timestamp.
     """
     id_digits = 8 if extended else 3
     if can_id > (0x1FFFFFFF if extended else 0x7FF):
@@ -82,7 +82,7 @@ def _check_frame_line(
         # or underscores.
         if not all(digit in string_module.hexdigits for digit in trailing):
             raise ValueError(f"timestamp {trailing!r} is not hex")
-    elif trailing or len(string) - 1 != expected:
+    elif trailing:
         raise ValueError(
             f"expected {expected} characters before the terminator, "
             f"got {len(string) - 1}"
