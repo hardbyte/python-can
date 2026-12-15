@@ -376,7 +376,12 @@ class Notifier(AbstractContextManager["Notifier"]):
         :param listener: Listener to be removed from the set to be notified
         :raises ValueError: if `listener` was never added to this notifier
         """
-        self.listeners.remove(listener)
+        try:
+            self.listeners.remove(listener)
+        except KeyError:
+            raise ValueError(
+                f"{listener!r} is not a listener of this notifier"
+            ) from None
 
     @property
     def stopped(self) -> bool:
