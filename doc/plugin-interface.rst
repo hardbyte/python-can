@@ -93,6 +93,8 @@ The table below lists interface drivers that can be added by installing addition
      - CSS Electronics CANsub CAN-USB/Ethernet interfaces
    * - `python-can-flexible-serial`_
      - Configurable framed binary protocol over serial (delimiters, ID width, CRC, flags, timestamp)
+   * - `python-can-canhive`_
+     - CANHIVE USB CAN FD interfaces and virtual CAN buses on Windows
 
 .. _python-can-canine: https://github.com/tinymovr/python-can-canine
 .. _python-can-cvector: https://github.com/zariiii9003/python-can-cvector
@@ -107,4 +109,5 @@ The table below lists interface drivers that can be added by installing addition
 .. _python-can-hub: https://github.com/can-hub-io/can-hub/tree/main/python
 .. _python-can-cansub: https://github.com/CSS-Electronics/python-can-cansub
 .. _python-can-flexible-serial: https://github.com/mattbulow/python-can-flexible-serial
+.. _python-can-canhive: https://github.com/RahulP5/canhive-releases
 
