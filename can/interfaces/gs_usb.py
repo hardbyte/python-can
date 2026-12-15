@@ -167,8 +167,9 @@ class GsUsbBus(can.BusABC):
         Never raises an error/exception.
 
         :param float timeout: seconds to wait for a message,
-                              see :meth:`~can.BusABC.send`
-                              0 and None will be converted to minimum value 1ms.
+                              see :meth:`~can.BusABC.send`.
+                              :obj:`None` waits indefinitely, any other value
+                              is raised to a minimum of 1ms.
 
         :return:
             1.  a message that was read or None on timeout
@@ -179,12 +180,14 @@ class GsUsbBus(can.BusABC):
         frame = GsUsbFrame()
 
         if timeout is None:
+            # A read timeout of 0 blocks until a frame arrives
             timeout_ms = 0
         else:
-            # Do not set timeout as None or zero here to avoid blocking
-            timeout_ms = round(timeout * 1000) if timeout else 1
-            if not self.gs_usb.read(frame=frame, timeout_ms=timeout_ms):
-                return None, False
+            # Never round down to 0 here, that would block instead of timing out
+            timeout_ms = max(1, round(timeout * 1000))
+
+        if not self.gs_usb.read(frame=frame, timeout_ms=timeout_ms):
+            return None, False
 
         msg = can.Message(
             timestamp=frame.timestamp,

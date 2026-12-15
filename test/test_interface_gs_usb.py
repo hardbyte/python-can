@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from gs_usb.gs_usb_frame import GS_USB_NONE_ECHO_ID
 
 from can.interfaces.gs_usb import (
     GsUsbBus,
@@ -65,3 +66,64 @@ def test_find_devices_returns_empty_list_when_no_devices(mock_find):
     devices = _find_gs_usb_devices()
 
     assert devices == []
+
+
+@pytest.fixture
+def gs_usb_device():
+    """A :class:`GsUsbBus` on a mocked :class:`gs_usb.gs_usb.GsUsb` device."""
+    with (
+        patch("can.interfaces.gs_usb._find_gs_usb_devices", return_value=[MagicMock()]),
+        patch("can.interfaces.gs_usb.GsUsb") as gs_usb_class,
+    ):
+        device = gs_usb_class.return_value
+        device.device_capability.fclk_can = 48_000_000
+        bus = GsUsbBus(channel=0)
+        yield bus, device
+        bus.shutdown()
+
+
+def test_recv_internal_reads_frame_without_timeout(gs_usb_device):
+    """A timeout of None blocks in the USB read (timeout 0) and returns the frame read."""
+    bus, device = gs_usb_device
+
+    def read(frame, timeout_ms):
+        frame.can_id = 0x123
+        frame.can_dlc = 2
+        frame.data = [0xAA, 0xBB, 0, 0, 0, 0, 0, 0]
+        frame.echo_id = GS_USB_NONE_ECHO_ID
+        return True
+
+    device.read.side_effect = read
+
+    msg, already_filtered = bus._recv_internal(None)
+
+    device.read.assert_called_once()
+    assert device.read.call_args.kwargs["timeout_ms"] == 0
+    assert not already_filtered
+    assert msg.arbitration_id == 0x123
+    assert msg.data == b"\xaa\xbb"
+    assert msg.is_rx
+
+
+def test_recv_internal_failed_read_without_timeout(gs_usb_device):
+    """A failed read must not turn into a message, whatever the timeout."""
+    bus, device = gs_usb_device
+    device.read.return_value = False
+
+    assert bus._recv_internal(None) == (None, False)
+    device.read.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("timeout", "timeout_ms"),
+    [(0, 1), (0.0004, 1), (0.001, 1), (0.25, 250)],
+)
+def test_recv_internal_timeout_is_never_zero_milliseconds(
+    gs_usb_device, timeout, timeout_ms
+):
+    """A read timeout of 0 blocks forever, so a finite timeout is at least 1 ms."""
+    bus, device = gs_usb_device
+    device.read.return_value = False
+
+    assert bus._recv_internal(timeout) == (None, False)
+    assert device.read.call_args.kwargs["timeout_ms"] == timeout_ms
