@@ -286,7 +286,10 @@ class TRCWriter(TextIOMessageWriter):
     If the first message does not have a timestamp, it is set to zero.
     """
 
-    FORMAT_MESSAGE = "{msgnr:>7} {time:13.3f} {type} {channel:>2} {id:>8} {dir:>2} -  {dlc:<4} {data}"
+    FORMAT_MESSAGE = (
+        "{msgnr:>7} {time:13.3f} {type} {channel:>2} {id:>8} {dir:>2} -  "
+        "{dlc:<4} {data}"
+    )
     FORMAT_MESSAGE_V1_0 = "{msgnr:>6}) {time:7.0f} {id:>8} {dlc:<1} {data}"
 
     def __init__(

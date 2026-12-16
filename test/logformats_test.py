@@ -1860,6 +1860,8 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
         self.assertEqual([row[2] for row in rows], ["FD", "FB", "BI", "FE", "RR"])
         # CAN FD rows hold the data length code, not the number of bytes
         self.assertEqual([row[7] for row in rows], ["9", "15", "8", "8", "4"])
+        # a remote frame row has no data column
+        self.assertEqual(len(rows[-1]), 8)
 
     def test_can_message(self):
         start_time = 1506809173.191  # 30.09.2017 22:06:13.191.000 as timestamp
@@ -2062,6 +2064,13 @@ class TestTrcFileFormatV1_0(TestTrcFileFormatBase):
     def _setup_instance(self):
         super()._setup_instance()
         self.writer_constructor = TestTrcFileFormatV1_0.Writer
+
+    def test_fd_frames_are_skipped(self):
+        with self.Writer(self.test_file_name) as writer:
+            writer(can.Message(is_fd=True, data=bytes(12)))
+            writer(can.Message(data=[1]))
+        with can.TRCReader(self.test_file_name) as reader:
+            self.assertEqual([bytes(msg.data) for msg in reader], [b"\x01"])
 
 
 # this excludes the base class from being executed as a test case itself
