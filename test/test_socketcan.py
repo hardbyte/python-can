@@ -12,6 +12,7 @@ import socket
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import warnings
 from contextlib import ExitStack
@@ -434,6 +435,24 @@ class SocketCANTest(unittest.TestCase):
         self.assertEqual(bus.recv(0.1).arbitration_id, 0x7FF)
         self.assertIsNone(bus.recv(0.1))
 
+    @unittest.skipUnless(TEST_INTERFACE_SOCKETCAN, "Only run when vcan0 is available")
+    def test_recv_timeout_does_not_busy_wait(self):
+        """
+        Test Scope:
+            CPU usage of SocketcanBus.recv() while waiting for a message.
+        Preconditions:
+            A bus on vcan0.
+        Events:
+            Call recv() with a timeout of 0.2 s.
+        Evaluate:
+            The calling thread used less than 0.05 s of CPU time during recv(),
+            i.e. it blocked instead of polling in a loop.
+        """
+        with can.Bus(interface="socketcan", channel="vcan0") as bus:
+            start = time.thread_time()
+            bus.recv(0.2)
+            self.assertLess(time.thread_time() - start, 0.05)
+
     @unittest.skipUnless(IS_LINUX and IS_PYPY, "Only test when run on Linux with PyPy")
     def test_pypy_socketcan_support(self):
         """Wait for PyPy raw CAN socket support
@@ -524,8 +543,8 @@ class SocketCANTest(unittest.TestCase):
         bus.channel = "vcan0"
         bus.socket = Mock()
         bus.socket.send.side_effect = send_side_effect
-        bus._epoll = Mock()
-        bus._epoll.poll.return_value = [(3, select.EPOLLOUT)]
+        bus._tx_epoll = Mock()
+        bus._tx_epoll.poll.return_value = [(3, select.EPOLLOUT)]
         return bus
 
     @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
@@ -572,6 +591,32 @@ class SocketCANTest(unittest.TestCase):
             bus.send(msg, timeout=1.0)
         self.assertEqual(ctx.exception.error_code, errno.ENETDOWN)
         self.assertEqual(bus.socket.send.call_count, 1)
+
+    @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
+    def test_recv_raises_pending_socket_error(self):
+        """
+        Test Scope:
+            SocketcanBus.recv() when the socket reports an error but no data,
+            as it does when the CAN interface goes down.
+        Preconditions:
+            A bus with a mocked socket whose recvmsg() raises ENETDOWN and a
+            mocked epoll that reports only EPOLLERR.
+        Events:
+            Call recv() with a timeout of 0.1 s.
+        Evaluate:
+            recv() raises CanOperationError with error code ENETDOWN.
+        """
+        bus = SocketcanBus.__new__(SocketcanBus)
+        bus.channel = "vcan0"
+        bus._is_filtered = False
+        bus.socket = Mock()
+        bus.socket.recvmsg.side_effect = OSError(errno.ENETDOWN, "Network is down")
+        bus._rx_epoll = Mock()
+        bus._rx_epoll.poll.return_value = [(3, select.EPOLLERR)]
+
+        with self.assertRaises(can.CanOperationError) as ctx:
+            bus.recv(timeout=0.1)
+        self.assertEqual(ctx.exception.error_code, errno.ENETDOWN)
 
     def test_init_ignores_so_timestampns_oserror(self):
         """SocketcanBus.__init__ tolerates ENOPROTOOPT on SO_TIMESTAMPNS."""
