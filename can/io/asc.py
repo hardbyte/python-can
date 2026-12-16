@@ -10,7 +10,7 @@ import itertools
 import logging
 import re
 from collections.abc import Generator
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import Any, Final, Literal, TextIO
 
 from ..message import Message
@@ -168,13 +168,22 @@ class ASCReader(TextIOMessageReader):
 
         for format_str in datetime_formats:
             try:
-                return (
-                    datetime.strptime(datetime_string, format_str)
-                    .replace(tzinfo=tz)
-                    .timestamp()
-                )
+                dt = datetime.strptime(datetime_string, format_str)
             except ValueError:
                 continue
+            if tz is not None:
+                return dt.replace(tzinfo=tz).timestamp()
+            # The UTC offset of dt depends on the instant being computed (DST),
+            # and naive dt.timestamp() raises OSError on Windows near the epoch.
+            # So start from a guess before the result, then twice look up the
+            # offset at the guess and convert dt with it: the second pass corrects
+            # for a DST change after the guess. Starting early also resolves an
+            # ambiguous time to its earlier occurrence. Windows needs the clamp.
+            ts = dt.replace(tzinfo=UTC).timestamp() - 86400
+            for _ in range(2):
+                local = datetime.fromtimestamp(max(ts, 0.0), UTC).astimezone()
+                ts = dt.replace(tzinfo=local.tzinfo).timestamp()
+            return ts
 
         raise ValueError(f"Unsupported datetime format: '{datetime_string}'")
 
@@ -522,7 +531,10 @@ class ASCWriter(TextIOMessageWriter):
         if not self.header_written:
             self.started = self.last_timestamp = timestamp or 0.0
 
-            start_time = datetime.fromtimestamp(self.last_timestamp, tz=self._timezone)
+            # an aware start_time keeps .timestamp() below Windows-safe near the epoch
+            start_time = datetime.fromtimestamp(self.last_timestamp, UTC).astimezone(
+                self._timezone
+            )
             formatted_date = self._format_header_datetime(start_time)
             # the header only holds milliseconds, so measure the offsets from that
             self.started = self.last_timestamp = start_time.replace(

@@ -858,6 +858,7 @@ class TestAscFileFormat(ReaderWriterTest):
         [
             ("winter", datetime(2026, 1, 15, 11, tzinfo=UTC), "Thu Jan 15"),
             ("summer", datetime(2026, 7, 15, 10, tzinfo=UTC), "Wed Jul 15"),
+            ("dst_start_day", datetime(2026, 3, 29, 10, tzinfo=UTC), "Sun Mar 29"),
         ]
     )
     @unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset()")
@@ -869,8 +870,9 @@ class TestAscFileFormat(ReaderWriterTest):
         Preconditions:
             The local timezone is Central European Time (UTC+1, UTC+2 in summer).
         Events:
-            Write one message at 12:00 local time in winter or summer, then read
-            the file with ``relative_timestamp=False``.
+            Write one message at 12:00 local time in winter, in summer, or on
+            the day daylight saving time starts, then read the file with
+            ``relative_timestamp=False``.
         Evaluate:
             The trigger block header holds 12:00, and the reader returns the
             timestamp of the written message.
