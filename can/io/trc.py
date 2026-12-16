@@ -17,7 +17,7 @@ from typing import Any, TextIO
 
 from ..message import Message
 from ..typechecking import StringPathLike
-from ..util import channel2int, dlc2len
+from ..util import channel2int, dlc2len, len2dlc
 from .generic import TextIOMessageReader, TextIOMessageWriter
 
 logger = logging.getLogger("can.io.trc")
@@ -214,7 +214,7 @@ class TRCReader(TextIOMessageReader):
         if msg.dlc and not msg.is_remote_frame:
             msg.data = bytearray.fromhex(cols[self.columns["D"]])
         msg.is_rx = cols[self.columns["d"]] == "Rx"
-        msg.bitrate_switch = type_ in {"FB", "FE"}
+        msg.bitrate_switch = type_ in {"FB", "BI"}
         msg.error_state_indicator = type_ in {"FE", "BI"}
 
         return msg
@@ -287,7 +287,8 @@ class TRCWriter(TextIOMessageWriter):
     """
 
     FORMAT_MESSAGE = (
-        "{msgnr:>7} {time:13.3f} DT {channel:>2} {id:>8} {dir:>2} -  {dlc:<4} {data}"
+        "{msgnr:>7} {time:13.3f} {type} {channel:>2} {id:>8} {dir:>2} -  "
+        "{dlc:<4} {data}"
     )
     FORMAT_MESSAGE_V1_0 = "{msgnr:>6}) {time:7.0f} {id:>8} {dlc:<1} {data}"
 
@@ -371,20 +372,35 @@ class TRCWriter(TextIOMessageWriter):
         else:
             arb_id = f"{msg.arbitration_id:04X}"
 
-        data = [f"{byte:02X}" for byte in msg.data]
+        if msg.is_remote_frame:
+            # version 1.0 marks a remote frame in the data column, 2.1 by its type
+            data = "RTR" if self.file_version == TRCFileVersion.V1_0 else ""
+        else:
+            data = " ".join(f"{byte:02X}" for byte in msg.data)
 
         if self.first_timestamp is None:
             raise ValueError
         serialized = self._msg_fmt_string.format(
             msgnr=self.msgnr,
             time=(msg.timestamp - self.first_timestamp) * 1000,
+            type=self._message_type(msg),
             channel=channel,
             id=arb_id,
             dir="Rx" if msg.is_rx else "Tx",
-            dlc=msg.dlc,
-            data=" ".join(data),
+            dlc=len2dlc(msg.dlc) if msg.is_fd else msg.dlc,
+            data=data,
         )
         return serialized
+
+    @staticmethod
+    def _message_type(msg: Message) -> str:
+        if msg.is_remote_frame:
+            return "RR"
+        if not msg.is_fd:
+            return "DT"
+        if msg.bitrate_switch:
+            return "BI" if msg.error_state_indicator else "FB"
+        return "FE" if msg.error_state_indicator else "FD"
 
     def _format_message_init(self, msg: Message, channel: int) -> str:
         if self.file_version == TRCFileVersion.V1_0:
@@ -421,8 +437,8 @@ class TRCWriter(TextIOMessageWriter):
             logger.warning("TRCWriter: Logging error frames is not implemented")
             return
 
-        if msg.is_remote_frame:
-            logger.warning("TRCWriter: Logging remote frames is not implemented")
+        if msg.is_fd and self.file_version == TRCFileVersion.V1_0:
+            logger.warning("TRCWriter: CAN FD cannot be logged in file version 1.0")
             return
 
         channel = channel2int(msg.channel)
@@ -431,10 +447,6 @@ class TRCWriter(TextIOMessageWriter):
         else:
             # Many interfaces start channel numbering at 0 which is invalid
             channel += 1
-
-        if msg.is_fd:
-            logger.warning("TRCWriter: Logging CAN FD is not implemented")
-            return
 
         # the first written message also sets $STARTTIME
         if self.first_timestamp is None:
