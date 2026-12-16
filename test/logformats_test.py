@@ -894,6 +894,20 @@ class TestAscFileFormat(ReaderWriterTest):
         self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=1e-6)
 
     def test_write(self):
+        """
+        Test Scope:
+            ASCWriter writes a message to a file, with the trigger block in the
+            timezone given as ``tz``.
+        Preconditions:
+            The current time is patched to 2017-09-30 15:06:13.191456 at UTC+5.
+            An ASCWriter is created with ``tz`` set to UTC+5.
+        Events:
+            Write one message at the patched time with 64 data bytes.
+        Evaluate:
+            The file equals ``single_frame.asc``, whose header date and trigger
+            block hold 15:06:13.191 and whose message offset is 0.000456.
+        """
+        tz = timezone(timedelta(hours=5))
         with patch("can.io.asc.datetime") as mock_datetime:
             now = datetime(
                 year=2017,
@@ -903,9 +917,10 @@ class TestAscFileFormat(ReaderWriterTest):
                 minute=6,
                 second=13,
                 microsecond=191456,
+                tzinfo=tz,
             )
             mock_datetime.now.return_value = now
-            writer = can.ASCWriter(self.test_file_name)
+            writer = can.ASCWriter(self.test_file_name, tz=tz)
 
         msg = can.Message(
             timestamp=now.timestamp(),
