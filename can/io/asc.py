@@ -10,15 +10,13 @@ import itertools
 import logging
 import re
 from collections.abc import Generator
-from datetime import UTC, datetime, tzinfo
+from datetime import datetime, tzinfo
 from typing import Any, Final, Literal, TextIO
 
 from ..message import Message
 from ..typechecking import StringPathLike
 from ..util import channel2int, dlc2len, len2dlc
 from .generic import TextIOMessageReader, TextIOMessageWriter
-
-_LOCAL_TZ: Final = datetime.now(UTC).astimezone().tzinfo
 
 CAN_MSG_EXT = 0x80000000
 CAN_ID_MASK = 0x1FFFFFFF
@@ -50,7 +48,7 @@ class ASCReader(TextIOMessageReader):
         file: StringPathLike | TextIO,
         base: str = "hex",
         relative_timestamp: bool = True,
-        tz: tzinfo | None = _LOCAL_TZ,
+        tz: tzinfo | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -67,7 +65,8 @@ class ASCReader(TextIOMessageReader):
             `relative` (starting at 0.0) or `absolute` (starting at
             the system time). Default is `True` (relative).
         :param tz:
-            Timezone for absolute timestamps. Defaults to local timezone.
+            Timezone for absolute timestamps. Defaults to ``None``, which
+            means local time, including daylight saving time.
         """
         super().__init__(file, mode="r")
 
@@ -440,7 +439,7 @@ class ASCWriter(TextIOMessageWriter):
         self,
         file: StringPathLike | TextIO,
         channel: int = 1,
-        tz: tzinfo | None = _LOCAL_TZ,
+        tz: tzinfo | None = None,
         timestamps_format: Literal["absolute", "relative"] = "absolute",
         **kwargs: Any,
     ) -> None:
@@ -453,7 +452,8 @@ class ASCWriter(TextIOMessageWriter):
             a default channel to use when the message does not
             have a channel set. Default is 1.
         :param tz:
-            Timezone for timestamps in the log file. Defaults to local timezone.
+            Timezone for timestamps in the log file. Defaults to ``None``,
+            which means local time, including daylight saving time.
         :param timestamps_format:
             the format of timestamps in the header.
             Use ``"absolute"`` (default) so that readers can recover

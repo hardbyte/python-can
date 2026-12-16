@@ -19,10 +19,11 @@ import subprocess
 import sys
 import textwrap
 import tempfile
+import time
 import unittest
 from abc import ABCMeta, abstractmethod
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO, StringIO
 from itertools import zip_longest
 from pathlib import Path
@@ -31,7 +32,7 @@ from unittest.mock import patch
 from parameterized import parameterized
 
 import can.io
-from can.io import asc, blf, mf4
+from can.io import blf, mf4
 
 from .data.example_data import (
     TEST_COMMENTS,
@@ -468,11 +469,9 @@ class TestAscFileFormat(ReaderWriterTest):
 
     def test_read_absolute_time(self):
         time_from_file = "Sat Sep 30 10:06:13.191 PM 2017"
-        start_time = (
-            datetime.strptime(time_from_file, self.FORMAT_START_OF_FILE_DATE)
-            .replace(tzinfo=asc._LOCAL_TZ)
-            .timestamp()
-        )
+        start_time = datetime.strptime(
+            time_from_file, self.FORMAT_START_OF_FILE_DATE
+        ).timestamp()
 
         expected_messages = [
             can.Message(
@@ -812,7 +811,6 @@ class TestAscFileFormat(ReaderWriterTest):
             os.unlink(temp_file.name)
 
     def test_write_millisecond_handling(self):
-        tz = asc._LOCAL_TZ
         now = datetime(
             year=2017,
             month=9,
@@ -821,12 +819,11 @@ class TestAscFileFormat(ReaderWriterTest):
             minute=6,
             second=13,
             microsecond=191456,
-            tzinfo=tz,
         )
 
         with patch("can.io.asc.datetime") as mock_datetime:
             mock_datetime.now.return_value = now
-            writer = can.ASCWriter(self.test_file_name, tz=tz)
+            writer = can.ASCWriter(self.test_file_name)
 
         msg = can.Message(timestamp=now.timestamp(), arbitration_id=0x123, data=b"h")
         writer.on_message_received(msg)
@@ -857,8 +854,44 @@ class TestAscFileFormat(ReaderWriterTest):
             (read_msg,) = list(reader)
         self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=1e-6)
 
+    @parameterized.expand(
+        [
+            ("winter", datetime(2026, 1, 15, 11, tzinfo=UTC), "Thu Jan 15"),
+            ("summer", datetime(2026, 7, 15, 10, tzinfo=UTC), "Wed Jul 15"),
+        ]
+    )
+    @unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset()")
+    def test_default_tz_follows_dst(self, _name, utc_time, local_day):
+        """
+        Test Scope:
+            ASCWriter and ASCReader with the default ``tz`` use local time,
+            including daylight saving time.
+        Preconditions:
+            The local timezone is Central European Time (UTC+1, UTC+2 in summer).
+        Events:
+            Write one message at 12:00 local time in winter or summer, then read
+            the file with ``relative_timestamp=False``.
+        Evaluate:
+            The trigger block header holds 12:00, and the reader returns the
+            timestamp of the written message.
+        """
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"TZ": "CET-1CEST,M3.5.0,M10.5.0/3"}):
+            time.tzset()
+            msg = can.Message(timestamp=utc_time.timestamp(), arbitration_id=0x123)
+            with can.ASCWriter(self.test_file_name) as writer:
+                writer.on_message_received(msg)
+
+            with can.ASCReader(self.test_file_name, relative_timestamp=False) as reader:
+                (read_msg,) = list(reader)
+
+        self.assertIn(
+            f"Begin Triggerblock {local_day} 12:00:00.000 2026",
+            Path(self.test_file_name).read_text(),
+        )
+        self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=1e-6)
+
     def test_write(self):
-        tz = asc._LOCAL_TZ
         with patch("can.io.asc.datetime") as mock_datetime:
             now = datetime(
                 year=2017,
@@ -868,10 +901,9 @@ class TestAscFileFormat(ReaderWriterTest):
                 minute=6,
                 second=13,
                 microsecond=191456,
-                tzinfo=tz,
             )
             mock_datetime.now.return_value = now
-            writer = can.ASCWriter(self.test_file_name, tz=tz)
+            writer = can.ASCWriter(self.test_file_name)
 
         msg = can.Message(
             timestamp=now.timestamp(),
