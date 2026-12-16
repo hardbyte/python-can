@@ -177,12 +177,11 @@ class BitTimingFd(Mapping[str, int]):
         if not 1 <= self.data_sjw <= 8:
             raise ValueError(f"data_sjw (={self.data_sjw}) must be in [1...8].")
 
-        if not _data_sjw_corrects_bit_rate_switch(
-            nom_brp=self.nom_brp, data_brp=self.data_brp, data_sjw=self.data_sjw
-        ):
+        min_data_sjw = _min_data_sjw(nom_brp=self.nom_brp, data_brp=self.data_brp)
+        if self.data_sjw < min_data_sjw:
             raise ValueError(
                 f"data_sjw (={self.data_sjw}) must be at least nom_brp // data_brp "
-                f"(={self.nom_brp // self.data_brp}) to correct the phase error "
+                f"(={min_data_sjw}) to correct the phase error "
                 f"the bit rate switch can cause."
             )
 
@@ -385,7 +384,8 @@ class BitTimingFd(Mapping[str, int]):
                     sample_point=data_sample_point,
                     tseg1_min=1,
                     tseg1_max=16,
-                    tseg2_min=2,
+                    # data_sjw must not exceed data_tseg2
+                    tseg2_min=max(2, _min_data_sjw(nom_brp=nom_brp, data_brp=data_brp)),
                     tseg2_max=8,
                 )
                 if nom_segments is None or data_segments is None:
@@ -435,7 +435,9 @@ class BitTimingFd(Mapping[str, int]):
         points is preferred, then one using the same prescaler for both phases,
         then the one closest to the requested sample points.
         The requested sample points thus take precedence over a shared prescaler,
-        although a shared prescaler improves the clock tolerance.
+        although a shared prescaler improves the clock tolerance. If no timing
+        lies within 1 percentage point of the best achievable sample points of
+        both phases, a shared prescaler is preferred.
         It does not take physical bus properties into account, so the
         calculated bus timings might not work properly for you.
 
@@ -716,10 +718,10 @@ class BitTimingFd(Mapping[str, int]):
         nom_sjw = max(1, min(bt.nom_tseg1 - 1, bt.nom_tseg2, nom_sjw))
         bt._data["nom_sjw"] = nom_sjw  # pylint: disable=protected-access
         data_sjw = round(self.data_sjw / self.dbt * bt.dbt)
-        # keep the data phase SJW large enough to correct the phase error
-        # the bit rate switch can cause
         data_sjw = max(
-            1, bt.nom_brp // bt.data_brp, min(bt.data_tseg1, bt.data_tseg2, data_sjw)
+            1,
+            _min_data_sjw(nom_brp=bt.nom_brp, data_brp=bt.data_brp),
+            min(bt.data_tseg1, bt.data_tseg2, data_sjw),
         )
         bt._data["data_sjw"] = data_sjw  # pylint: disable=protected-access
         bt._validate()  # pylint: disable=protected-access
@@ -766,9 +768,7 @@ class BitTimingFd(Mapping[str, int]):
         return tuple(self._data.values()).__hash__()
 
 
-def _data_sjw_corrects_bit_rate_switch(
-    nom_brp: int, data_brp: int, data_sjw: int
-) -> bool:
-    """Return whether *data_sjw* is large enough to correct the phase error
-    the bit rate switch can cause, i.e. at least ``nom_brp // data_brp``."""
-    return data_sjw >= nom_brp // data_brp
+def _min_data_sjw(nom_brp: int, data_brp: int) -> int:
+    """Return the smallest data phase SJW that corrects the phase error
+    the bit rate switch can cause."""
+    return nom_brp // data_brp

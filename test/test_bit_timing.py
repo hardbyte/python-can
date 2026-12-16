@@ -1029,6 +1029,8 @@ def test_fd_recreate_with_f_clock_satisfies_bit_rate_switch_condition() -> None:
         (40_000_000, 250_000, 85.0, 1_000_000, 75.0, 85.0, 75.0),
         # shared prescaler, nom_tseg2 of 24 exceeds the separate limit of 16
         (60_000_000, 250_000, 70.0, 1_000_000, 75.0, 70.0, 75.0),
+        # data_tseg2 raised to nom_brp // data_brp = 3 for the data phase SJW
+        (60_000_000, 250_000, 80.0, 4_000_000, 87.5, 80.0, 80.0),
     ],
 )
 def test_fd_from_sample_point_clamps_segments_to_strict_ranges(
@@ -1043,7 +1045,9 @@ def test_fd_from_sample_point_clamps_segments_to_strict_ranges(
     """
     Test Scope:
         BitTimingFd.from_sample_point finds timings whose segments must be
-        limited to the strict ranges to approach the requested sample points.
+        limited to the strict ranges, and whose data_tseg2 must be large enough
+        for a data phase SJW of nom_brp // data_brp, to approach the requested
+        sample points.
     Preconditions:
         None.
     Events:
@@ -1059,6 +1063,9 @@ def test_fd_from_sample_point_clamps_segments_to_strict_ranges(
         a shared prescaler allows nom_tseg1 of 67, above the separate limit of 64.
         Request 250 kbit/s at 70% / 1 Mbit/s at 75% from a 60 MHz clock, where
         a shared prescaler allows nom_tseg2 of 24, above the separate limit of 16.
+        Request 250 kbit/s at 80% / 4 Mbit/s at 87.5% from a 60 MHz clock, where
+        nom_brp 3 and data_brp 1 need a data_sjw and thus a data_tseg2 of at
+        least 3, so data_tseg2 must be raised from 2 to 3.
     Evaluate:
         The timing has the requested bitrates and the expected sample points.
     """
