@@ -21,6 +21,32 @@ def _validate_segments(
             )
 
 
+def _nearest_segments(
+    bit_time: int,
+    sample_point: float,
+    *,
+    tseg1_min: int,
+    tseg1_max: int,
+    tseg2_min: int,
+    tseg2_max: int,
+) -> tuple[int, int] | None:
+    """Split *bit_time* into the (tseg1, tseg2) pair closest to *sample_point*.
+
+    Both segments stay within the given ranges and the sample point is at
+    least 50 %. Return ``None`` if no split fits these limits.
+    """
+    # strict mode requires a sample point of at least 50 %
+    low = max(tseg1_min, bit_time - 1 - tseg2_max, (bit_time + 1) // 2 - 1)
+    high = min(tseg1_max, bit_time - 1 - tseg2_min)
+    if low > high:
+        return None
+
+    # the sample point lies after 1 + tseg1 time quanta
+    tseg1 = round(sample_point / 100 * bit_time) - 1
+    tseg1 = min(max(tseg1, low), high)
+    return tseg1, bit_time - 1 - tseg1
+
+
 def _validate_sjw_with_prop_seg(sjw: int, tseg1: int, prefix: str = "") -> None:
     """Check SJW against Phase_Seg1 for bit times with a propagation segment.
 

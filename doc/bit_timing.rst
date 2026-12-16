@@ -139,7 +139,8 @@ The strict ranges for CAN FD (:class:`~can.BitTimingFd`) are:
 * **data_tseg1**: 1 to 16 TQ, since the data phase may have no propagation
   segment
 * **data_tseg2**: 2 to 8 TQ
-* **data_sjw**: 1 to 8 TQ
+* **data_sjw**: 1 to 8 TQ and at least nom_brp // data_brp, so that it is
+  large enough to correct the phase error the bit rate switch can cause
 
 Configuration
 -------------
