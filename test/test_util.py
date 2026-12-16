@@ -162,6 +162,15 @@ class TestBusConfig(unittest.TestCase):
         except TypeError as e:
             self.fail(e)
 
+    def test_port_range(self):
+        for port in (1, "1", 65535, "65535"):
+            with self.subTest(port=port):
+                config = _create_bus_config({**self.base_config, "port": port})
+                self.assertEqual(config["port"], int(port))
+        for port in (0, "0", 65536, "65536"):
+            with self.subTest(port=port), self.assertRaises(ValueError):
+                _create_bus_config({**self.base_config, "port": port})
+
     def test_bit_timing_cfg(self):
         can_cfg = _create_bus_config(
             {
