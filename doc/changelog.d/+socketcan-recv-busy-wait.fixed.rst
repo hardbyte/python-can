@@ -1,0 +1,1 @@
+Fixed ``SocketcanBus.recv()`` busy-waiting at 100 % CPU while waiting for a frame and spinning instead of raising ``CanOperationError`` when the CAN interface went down, and ``SocketcanBus.send()`` raising "Transmit buffer full" before its timeout expired while received frames were pending.
