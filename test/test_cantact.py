@@ -5,6 +5,7 @@ Tests for CANtact interfaces
 """
 
 import unittest
+from unittest.mock import patch
 
 import can
 from can.interfaces import cantact
@@ -159,3 +160,23 @@ class CantactTest(unittest.TestCase):
         bus = can.Bus(channel=0, interface="cantact", _testing=True)
         bus.shutdown()
         cantact.MockInterface.stop.assert_called()
+
+    def test_detected_configs_can_open_a_bus(self):
+        """
+        Test Scope:
+            The configurations returned by detect_available_configs().
+        Preconditions:
+            A mocked cantact module that reports two channels.
+        Events:
+            Detect the available configs and create a bus from each of them.
+        Evaluate:
+            Every detected config opens a bus.
+        """
+        with patch.object(cantact, "cantact") as module:
+            module.Interface.return_value.channel_count.return_value = 2
+            configs = can.detect_available_configs(interfaces="cantact")
+        self.assertEqual(len(configs), 2)
+        for config in configs:
+            bus = can.Bus(**config, _testing=True)
+            self.assertIsInstance(bus, cantact.CantactBus)
+            bus.shutdown()
