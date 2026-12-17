@@ -1,0 +1,1 @@
+Fixed ``SeeedBus`` keeping the hardware filter from the constructor after :meth:`~can.BusABC.set_filters`, and ignoring the ``extended`` key of a single filter.
