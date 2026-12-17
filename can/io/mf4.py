@@ -102,14 +102,7 @@ class MF4Writer(BinaryIOMessageWriter):
     If a message has a timestamp smaller than the previous one or None,
     it gets assigned the timestamp that was written for the last message.
     It the first message does not have a timestamp, it is set to zero.
-
-    Messages are buffered and written to the file in chunks of
-    :attr:`chunk_size` messages per frame type.
     """
-
-    #: Number of messages per frame type that are buffered before they are
-    #: written to the file at once
-    chunk_size = 10_000
 
     def __init__(
         self,
@@ -117,6 +110,7 @@ class MF4Writer(BinaryIOMessageWriter):
         database: StringPathLike | None = None,
         compression_level: int = 2,
         channel: int = 1,
+        chunk_size: int = 10_000,
         **kwargs: Any,
     ) -> None:
         """
@@ -134,6 +128,9 @@ class MF4Writer(BinaryIOMessageWriter):
         :param channel:
             default 1-based bus channel to log as when a message has no channel set
             (default 1)
+        :param chunk_size:
+            number of messages per frame type (data, error, remote) that are buffered
+            and then written at once (default 10000)
         """
         asammdf = _import_asammdf("MF4Writer")
         source_information = import_module("asammdf.blocks.v4_blocks").SourceInformation
@@ -202,16 +199,15 @@ class MF4Writer(BinaryIOMessageWriter):
 
         # One buffer per channel group (0: data, 1: error, 2: remote frames),
         # since writing each message on its own is slow
+        self._chunk_size = chunk_size
         self._dtypes = (STD_DTYPE, ERR_DTYPE, RTR_DTYPE)
-        self._buffers = [np.zeros(self.chunk_size, dtype=dt) for dt in self._dtypes]
-        self._timestamps = [
-            np.zeros(self.chunk_size, dtype="<f8") for _ in self._dtypes
-        ]
+        self._buffers = [np.zeros(chunk_size, dtype=dtype) for dtype in self._dtypes]
+        self._timestamps = [np.zeros(chunk_size, dtype="<f8") for _ in self._dtypes]
         self._counts = [0, 0, 0]
 
     def _next_row(self, group: int, timestamp: float) -> Any:
         """Return the buffer row for the next message of a channel group."""
-        if self._counts[group] == self.chunk_size:
+        if self._counts[group] == self._chunk_size:
             self._flush(group)
         index = self._counts[group]
         self._counts[group] += 1
@@ -227,25 +223,20 @@ class MF4Writer(BinaryIOMessageWriter):
                 (self._buffers[group][:count], None),
             ]
             self._mdf.extend(group, sigs)
-            # New zeroed buffers, so no data bytes of earlier messages remain
-            self._buffers[group] = np.zeros(self.chunk_size, dtype=self._dtypes[group])
-            self._timestamps[group] = np.zeros(self.chunk_size, dtype="<f8")
+            # New zeroed buffer, so no data bytes of earlier messages remain
+            self._buffers[group] = np.zeros(self._chunk_size, dtype=self._dtypes[group])
             self._counts[group] = 0
 
     def file_size(self) -> int:
-        """Return an estimate of the current file size in bytes."""
+        """Return an estimate of the current file size in bytes.
+
+        Messages that are still buffered are not included.
+        """
         # TODO: find solution without accessing private attributes of asammdf
-        # asammdf >= 8 wraps the MDF4 object
-        mdf4 = getattr(self._mdf, "_mdf", self._mdf)
-        written = cast(
+        return cast(
             "int",
-            mdf4._tempfile.tell(),  # pylint: disable=protected-access,no-member
+            self._mdf._mdf._tempfile.tell(),  # pylint: disable=protected-access,no-member
         )
-        buffered = sum(
-            count * (dtype.itemsize + 8)
-            for count, dtype in zip(self._counts, self._dtypes, strict=True)
-        )
-        return written + buffered
 
     def stop(self) -> None:
         for group in range(len(self._buffers)):

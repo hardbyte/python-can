@@ -1740,15 +1740,15 @@ class TestMF4FileFormat(ReaderWriterTest):
                 )
             messages.append(msg)
 
-        writer = can.MF4Writer(path)
-        writer.chunk_size = 4  # several chunks per frame type
+        writer = can.MF4Writer(path, chunk_size=4)  # several chunks per frame type
         sizes = []
         for msg in messages:
             writer(msg)
             sizes.append(writer.file_size())
         writer.stop()
 
-        # file_size() is an estimate, which includes the buffered messages
+        # The size grows with each written chunk and never drops
+        self.assertEqual(sizes, sorted(sizes))
         self.assertLess(sizes[0], sizes[-1])
 
         with can.MF4Reader(path) as reader:
