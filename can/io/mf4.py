@@ -227,21 +227,21 @@ class MF4Writer(BinaryIOMessageWriter):
         timestamp = msg.timestamp
         if self._first_message:
             self._first_message = False
-            if timestamp is not None and timestamp >= 0:
+            if timestamp is not None:
                 # Start the file at the first message instead of the time the
                 # writer was created
                 start = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=timestamp)
+                # The header holds whole microseconds. Round down, so the start
+                # time is never later than the first message
+                if start.timestamp() > timestamp:
+                    start -= timedelta(microseconds=1)
                 self._mdf.header.start_time = start
-                # The header holds microseconds, so offsets are relative to that
                 self._start_time = start.timestamp()
                 self.last_timestamp = timestamp
 
-        if timestamp is None:
-            timestamp = self.last_timestamp
-        else:
+        if timestamp is not None:
             self.last_timestamp = max(self.last_timestamp, timestamp)
-
-        timestamp -= self._start_time
+        timestamp = self.last_timestamp - self._start_time
 
         if msg.is_remote_frame:
             self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel

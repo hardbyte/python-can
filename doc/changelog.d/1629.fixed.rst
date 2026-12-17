@@ -1,1 +1,1 @@
-``MF4Writer`` sets the start time of the file to the timestamp of the first message instead of the time the writer was created, so messages received before that no longer get negative timestamps.
+``MF4Writer`` sets the start time of the file to the timestamp of the first message instead of the time the writer was created, so messages received before that no longer get negative timestamps. Messages that are older than the previous one now get its timestamp, as documented.
