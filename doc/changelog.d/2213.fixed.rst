@@ -1,0 +1,1 @@
+Keep searching for socketcand beacons when a malformed datagram (not UTF-8, a bus without a name or a URL with an invalid port) arrives on the beacon port, instead of ending :func:`~can.interfaces.socketcand.detect_beacon` and the auto-detection without a result.

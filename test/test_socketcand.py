@@ -3,6 +3,7 @@
 import socket
 import threading
 import unittest
+from unittest import mock
 
 import can
 from can.interfaces.socketcand import socketcand
@@ -170,6 +171,58 @@ class TestHandshake(unittest.TestCase):
         port = self._serve([(None, ["SSH-2.0-OpenSSH_9.6\r\n"])])
         with self.assertRaises(can.CanInitializationError):
             can.Bus(interface="socketcand", channel="can0", host="127.0.0.1", port=port)
+
+
+class TestDetectBeacon(unittest.TestCase):
+    """Anyone on the network can send a datagram to the beacon port, so a
+    malformed one must not end the search for socketcand servers."""
+
+    BEACON = (
+        b'<CANBeacon name="host" type="SocketCAN" description="socketcand">'
+        b"<URL>can://192.168.0.2:29536</URL>"
+        b'<Bus name="vcan0"/>'
+        b"</CANBeacon>"
+    )
+
+    def _detect(self, *datagrams):
+        sock = mock.MagicMock()
+        sock.__enter__.return_value = sock
+        sock.recv.side_effect = list(datagrams)
+        with (
+            mock.patch.object(socketcand.socket, "socket", return_value=sock),
+            mock.patch.object(
+                socketcand.select, "select", return_value=([sock], [], [])
+            ),
+        ):
+            return socketcand.detect_beacon(timeout_ms=1000)
+
+    def test_valid_beacon(self):
+        self.assertEqual(
+            self._detect(self.BEACON),
+            [
+                {
+                    "interface": "socketcand",
+                    "host": "192.168.0.2",
+                    "port": 29536,
+                    "channel": "vcan0",
+                }
+            ],
+        )
+
+    def test_malformed_datagram_is_ignored(self):
+        malformed = {
+            "not UTF-8": b"\xff\xfe",
+            "not XML": b"hello",
+            "bus without name": b"<CANBeacon><Bus/></CANBeacon>",
+            "invalid port": (
+                b"<CANBeacon><URL>can://192.168.0.3:99999</URL>"
+                b'<Bus name="can0"/></CANBeacon>'
+            ),
+        }
+        for reason, datagram in malformed.items():
+            with self.subTest(reason):
+                configs = self._detect(datagram, self.BEACON)
+                self.assertEqual([c["host"] for c in configs], ["192.168.0.2"])
 
 
 if __name__ == "__main__":
