@@ -9,7 +9,7 @@ import abc
 import heapq
 import logging
 from collections.abc import Generator, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import md5
 from importlib import import_module
 from io import BufferedIOBase, BytesIO
@@ -99,9 +99,14 @@ class MF4Writer(BinaryIOMessageWriter):
 
     MF4Writer does not support append mode.
 
+    The start time of the file is the timestamp of the first message, so
+    messages that were received before the writer was created do not get
+    negative timestamps.
+
     If a message has a timestamp smaller than the previous one or None,
     it gets assigned the timestamp that was written for the last message.
-    It the first message does not have a timestamp, it is set to zero.
+    It the first message does not have a timestamp, it is set to zero and
+    the start time of the file is the time the writer was created.
     """
 
     def __init__(
@@ -143,6 +148,7 @@ class MF4Writer(BinaryIOMessageWriter):
         self._mdf = cast("MDF4", asammdf.MDF(version="4.10"))
         self._mdf.header.start_time = now
         self.last_timestamp = self._start_time = now.timestamp()
+        self._first_message = True
 
         self._compression_level = compression_level
 
@@ -219,12 +225,23 @@ class MF4Writer(BinaryIOMessageWriter):
             channel += 1
 
         timestamp = msg.timestamp
-        if timestamp is None:
-            timestamp = self.last_timestamp
-        else:
-            self.last_timestamp = max(self.last_timestamp, timestamp)
+        if self._first_message:
+            self._first_message = False
+            if timestamp is not None:
+                # Start the file at the first message instead of the time the
+                # writer was created
+                start = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=timestamp)
+                # The header holds whole microseconds. Round down, so the start
+                # time is never later than the first message
+                if start.timestamp() > timestamp:
+                    start -= timedelta(microseconds=1)
+                self._mdf.header.start_time = start
+                self._start_time = start.timestamp()
+                self.last_timestamp = timestamp
 
-        timestamp -= self._start_time
+        if timestamp is not None:
+            self.last_timestamp = max(self.last_timestamp, timestamp)
+        timestamp = self.last_timestamp - self._start_time
 
         if msg.is_remote_frame:
             self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel

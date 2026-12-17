@@ -1802,6 +1802,29 @@ class TestMF4FileFormat(ReaderWriterTest):
                 mdf.get("CAN_RemoteFrame.BusChannel").samples.tolist(), [3]
             )
 
+    def test_writer_starts_at_first_message(self):
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        # A time before the writer was created, whose sub-microsecond part
+        # rounds up
+        start = 1_700_000_000.0000007
+        with can.MF4Writer(path) as writer:
+            for offset in (0, 2, 1):
+                writer(can.Message(timestamp=start + offset))
+
+        with asammdf.MDF(path) as mdf:
+            self.assertAlmostEqual(mdf.header.start_time.timestamp(), start, delta=1e-6)
+            offsets = mdf.get("CAN_DataFrame.ID").timestamps.tolist()
+            self.assertGreaterEqual(min(offsets), 0.0)
+
+        with can.MF4Reader(path) as reader:
+            timestamps = [msg.timestamp for msg in reader]
+        # The third message is older than the second, so it gets the second's
+        # timestamp
+        for expected, actual in zip((0, 2, 2), timestamps, strict=True):
+            self.assertAlmostEqual(start + expected, actual, delta=1e-6)
+
     def _setup_instance(self):
         super()._setup_instance_helper(
             can.MF4Writer,
