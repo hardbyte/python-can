@@ -1,0 +1,1 @@
+``cantact``: ``CantactBus.recv()`` no longer raises :class:`~can.exceptions.CanOperationError` for ``float("inf")`` or other timeouts beyond the driver's range, and holds the GIL for at most 200 ms at a time while it waits, so other Python threads still get to run.
