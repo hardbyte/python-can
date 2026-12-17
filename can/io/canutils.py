@@ -166,6 +166,7 @@ class CanutilsLogWriter(TextIOMessageWriter):
             timestamp = self.last_timestamp
         else:
             timestamp = msg.timestamp
+        self.last_timestamp = timestamp
 
         channel = msg.channel if msg.channel is not None else self.channel
         if isinstance(channel, int) or (isinstance(channel, str) and channel.isdigit()):

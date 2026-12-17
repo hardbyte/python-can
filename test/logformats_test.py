@@ -1369,6 +1369,17 @@ class TestCanutilsFileFormat(ReaderWriterTest):
         self.assertTrue(message.is_remote_frame)
         self.assertEqual(message.dlc, dlc)
 
+    def test_timestamps_follow_previous_message(self):
+        # a timestamp smaller than the previous one, or 0, gets the
+        # timestamp that was written for the previous message
+        with can.CanutilsLogWriter(self.test_file_name) as writer:
+            for timestamp in (10.0, 20.0, 15.0, 0.0, 25.0):
+                writer(can.Message(timestamp=timestamp, arbitration_id=0x123))
+
+        with can.CanutilsLogReader(self.test_file_name) as reader:
+            timestamps = [msg.timestamp for msg in reader]
+        self.assertEqual(timestamps, [10.0, 20.0, 20.0, 20.0, 25.0])
+
     def _setup_instance(self):
         super()._setup_instance_helper(
             can.CanutilsLogWriter,
