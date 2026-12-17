@@ -1802,6 +1802,54 @@ class TestMF4FileFormat(ReaderWriterTest):
                 mdf.get("CAN_RemoteFrame.BusChannel").samples.tolist(), [3]
             )
 
+    def test_writer_writes_in_chunks(self):
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        messages = []
+        for i in range(25):
+            if i % 7 == 3:
+                msg = can.Message(timestamp=i, is_error_frame=True, channel=0)
+            elif i % 7 == 5:
+                msg = can.Message(
+                    timestamp=i, arbitration_id=i, is_remote_frame=True, dlc=2
+                )
+            else:
+                # Shorter payloads after longer ones must not keep stale bytes
+                msg = can.Message(
+                    timestamp=i, arbitration_id=i, data=bytes([i]) * (8 - i % 8)
+                )
+            messages.append(msg)
+
+        writer = can.MF4Writer(path, chunk_size=4)  # several chunks per frame type
+        sizes = []
+        for msg in messages:
+            writer(msg)
+            sizes.append(writer.file_size())
+        writer.stop()
+
+        # The size grows with each written chunk and never drops
+        self.assertEqual(sizes, sorted(sizes))
+        self.assertLess(sizes[0], sizes[-1])
+
+        with can.MF4Reader(path) as reader:
+            read = list(reader)
+        self.assertEqual(len(read), len(messages))
+        for expected, actual in zip(messages, read, strict=True):
+            self.assertAlmostEqual(expected.timestamp, actual.timestamp, delta=1e-4)
+            self.assertEqual(expected.is_error_frame, actual.is_error_frame)
+            self.assertEqual(expected.is_remote_frame, actual.is_remote_frame)
+            if not expected.is_error_frame:
+                self.assertEqual(expected.arbitration_id, actual.arbitration_id)
+            if not (expected.is_error_frame or expected.is_remote_frame):
+                self.assertEqual(expected.data, actual.data)
+
+        with asammdf.MDF(path) as mdf:
+            data_bytes = mdf.get("CAN_DataFrame.DataBytes").samples
+            lengths = mdf.get("CAN_DataFrame.DataLength").samples
+            for row, length in zip(data_bytes, lengths, strict=True):
+                self.assertFalse(any(row[length:]))
+
     def _setup_instance(self):
         super()._setup_instance_helper(
             can.MF4Writer,

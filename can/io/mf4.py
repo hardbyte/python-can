@@ -110,6 +110,7 @@ class MF4Writer(BinaryIOMessageWriter):
         database: StringPathLike | None = None,
         compression_level: int = 2,
         channel: int = 1,
+        chunk_size: int = 10_000,
         **kwargs: Any,
     ) -> None:
         """
@@ -127,6 +128,9 @@ class MF4Writer(BinaryIOMessageWriter):
         :param channel:
             default 1-based bus channel to log as when a message has no channel set
             (default 1)
+        :param chunk_size:
+            number of messages per frame type (data, error, remote) that are buffered
+            and then written at once (default 10000)
         """
         asammdf = _import_asammdf("MF4Writer")
         source_information = import_module("asammdf.blocks.v4_blocks").SourceInformation
@@ -193,19 +197,50 @@ class MF4Writer(BinaryIOMessageWriter):
             )
         )
 
-        self._std_buffer = np.zeros(1, dtype=STD_DTYPE)
-        self._err_buffer = np.zeros(1, dtype=ERR_DTYPE)
-        self._rtr_buffer = np.zeros(1, dtype=RTR_DTYPE)
+        # One buffer per channel group (0: data, 1: error, 2: remote frames),
+        # since writing each message on its own is slow
+        self._chunk_size = chunk_size
+        self._dtypes = (STD_DTYPE, ERR_DTYPE, RTR_DTYPE)
+        self._buffers = [np.zeros(chunk_size, dtype=dtype) for dtype in self._dtypes]
+        self._timestamps = [np.zeros(chunk_size, dtype="<f8") for _ in self._dtypes]
+        self._counts = [0, 0, 0]
+
+    def _next_row(self, group: int, timestamp: float) -> Any:
+        """Return the buffer row for the next message of a channel group."""
+        if self._counts[group] == self._chunk_size:
+            self._flush(group)
+        index = self._counts[group]
+        self._counts[group] += 1
+        self._timestamps[group][index] = timestamp
+        return self._buffers[group][index]
+
+    def _flush(self, group: int) -> None:
+        """Write the buffered messages of a channel group to the file."""
+        count = self._counts[group]
+        if count:
+            sigs = [
+                (self._timestamps[group][:count], None),
+                (self._buffers[group][:count], None),
+            ]
+            self._mdf.extend(group, sigs)
+            # New zeroed buffer, so no data bytes of earlier messages remain
+            self._buffers[group] = np.zeros(self._chunk_size, dtype=self._dtypes[group])
+            self._counts[group] = 0
 
     def file_size(self) -> int:
-        """Return an estimate of the current file size in bytes."""
+        """Return an estimate of the current file size in bytes.
+
+        Messages that are still buffered are not included.
+        """
         # TODO: find solution without accessing private attributes of asammdf
         return cast(
             "int",
-            self._mdf._tempfile.tell(),  # pylint: disable=protected-access,no-member
+            self._mdf._mdf._tempfile.tell(),  # pylint: disable=protected-access,no-member
         )
 
     def stop(self) -> None:
+        for group in range(len(self._buffers)):
+            self._flush(group)
         self._mdf.save(self.file, compression=self._compression_level)
         self._mdf.close()
         super().stop()
@@ -227,68 +262,57 @@ class MF4Writer(BinaryIOMessageWriter):
         timestamp -= self._start_time
 
         if msg.is_remote_frame:
-            self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel
+            row = self._next_row(2, timestamp)
+            row["CAN_RemoteFrame.BusChannel"] = channel
 
-            self._rtr_buffer["CAN_RemoteFrame.ID"] = msg.arbitration_id
-            self._rtr_buffer["CAN_RemoteFrame.IDE"] = int(msg.is_extended_id)
-            self._rtr_buffer["CAN_RemoteFrame.Dir"] = 0 if msg.is_rx else 1
-            self._rtr_buffer["CAN_RemoteFrame.DLC"] = msg.dlc
-
-            sigs = [(np.array([timestamp]), None), (self._rtr_buffer, None)]
-            self._mdf.extend(2, sigs)
+            row["CAN_RemoteFrame.ID"] = msg.arbitration_id
+            row["CAN_RemoteFrame.IDE"] = int(msg.is_extended_id)
+            row["CAN_RemoteFrame.Dir"] = 0 if msg.is_rx else 1
+            row["CAN_RemoteFrame.DLC"] = msg.dlc
 
         elif msg.is_error_frame:
-            self._err_buffer["CAN_ErrorFrame.BusChannel"] = channel
+            row = self._next_row(1, timestamp)
+            row["CAN_ErrorFrame.BusChannel"] = channel
 
-            self._err_buffer["CAN_ErrorFrame.ID"] = msg.arbitration_id
-            self._err_buffer["CAN_ErrorFrame.IDE"] = int(msg.is_extended_id)
-            self._err_buffer["CAN_ErrorFrame.Dir"] = 0 if msg.is_rx else 1
+            row["CAN_ErrorFrame.ID"] = msg.arbitration_id
+            row["CAN_ErrorFrame.IDE"] = int(msg.is_extended_id)
+            row["CAN_ErrorFrame.Dir"] = 0 if msg.is_rx else 1
             data = msg.data
             size = len(data)
-            self._err_buffer["CAN_ErrorFrame.DataLength"] = size
-            self._err_buffer["CAN_ErrorFrame.DataBytes"][0, :size] = data
+            row["CAN_ErrorFrame.DataLength"] = size
+            row["CAN_ErrorFrame.DataBytes"][:size] = data
             if msg.is_fd:
-                self._err_buffer["CAN_ErrorFrame.DLC"] = len2dlc(msg.dlc)
-                self._err_buffer["CAN_ErrorFrame.ESI"] = int(msg.error_state_indicator)
-                self._err_buffer["CAN_ErrorFrame.BRS"] = int(msg.bitrate_switch)
-                self._err_buffer["CAN_ErrorFrame.EDL"] = 1
+                row["CAN_ErrorFrame.DLC"] = len2dlc(msg.dlc)
+                row["CAN_ErrorFrame.ESI"] = int(msg.error_state_indicator)
+                row["CAN_ErrorFrame.BRS"] = int(msg.bitrate_switch)
+                row["CAN_ErrorFrame.EDL"] = 1
             else:
-                self._err_buffer["CAN_ErrorFrame.DLC"] = msg.dlc
-                self._err_buffer["CAN_ErrorFrame.ESI"] = 0
-                self._err_buffer["CAN_ErrorFrame.BRS"] = 0
-                self._err_buffer["CAN_ErrorFrame.EDL"] = 0
-
-            sigs = [(np.array([timestamp]), None), (self._err_buffer, None)]
-            self._mdf.extend(1, sigs)
+                row["CAN_ErrorFrame.DLC"] = msg.dlc
+                row["CAN_ErrorFrame.ESI"] = 0
+                row["CAN_ErrorFrame.BRS"] = 0
+                row["CAN_ErrorFrame.EDL"] = 0
 
         else:
-            self._std_buffer["CAN_DataFrame.BusChannel"] = channel
+            row = self._next_row(0, timestamp)
+            row["CAN_DataFrame.BusChannel"] = channel
 
-            self._std_buffer["CAN_DataFrame.ID"] = msg.arbitration_id
-            self._std_buffer["CAN_DataFrame.IDE"] = int(msg.is_extended_id)
-            self._std_buffer["CAN_DataFrame.Dir"] = 0 if msg.is_rx else 1
+            row["CAN_DataFrame.ID"] = msg.arbitration_id
+            row["CAN_DataFrame.IDE"] = int(msg.is_extended_id)
+            row["CAN_DataFrame.Dir"] = 0 if msg.is_rx else 1
             data = msg.data
             size = len(data)
-            self._std_buffer["CAN_DataFrame.DataLength"] = size
-            self._std_buffer["CAN_DataFrame.DataBytes"][0, :size] = data
+            row["CAN_DataFrame.DataLength"] = size
+            row["CAN_DataFrame.DataBytes"][:size] = data
             if msg.is_fd:
-                self._std_buffer["CAN_DataFrame.DLC"] = len2dlc(msg.dlc)
-                self._std_buffer["CAN_DataFrame.ESI"] = int(msg.error_state_indicator)
-                self._std_buffer["CAN_DataFrame.BRS"] = int(msg.bitrate_switch)
-                self._std_buffer["CAN_DataFrame.EDL"] = 1
+                row["CAN_DataFrame.DLC"] = len2dlc(msg.dlc)
+                row["CAN_DataFrame.ESI"] = int(msg.error_state_indicator)
+                row["CAN_DataFrame.BRS"] = int(msg.bitrate_switch)
+                row["CAN_DataFrame.EDL"] = 1
             else:
-                self._std_buffer["CAN_DataFrame.DLC"] = msg.dlc
-                self._std_buffer["CAN_DataFrame.ESI"] = 0
-                self._std_buffer["CAN_DataFrame.BRS"] = 0
-                self._std_buffer["CAN_DataFrame.EDL"] = 0
-
-            sigs = [(np.array([timestamp]), None), (self._std_buffer, None)]
-            self._mdf.extend(0, sigs)
-
-        # reset buffer structure
-        self._std_buffer = np.zeros(1, dtype=STD_DTYPE)
-        self._err_buffer = np.zeros(1, dtype=ERR_DTYPE)
-        self._rtr_buffer = np.zeros(1, dtype=RTR_DTYPE)
+                row["CAN_DataFrame.DLC"] = msg.dlc
+                row["CAN_DataFrame.ESI"] = 0
+                row["CAN_DataFrame.BRS"] = 0
+                row["CAN_DataFrame.EDL"] = 0
 
 
 class FrameIterator(abc.ABC):

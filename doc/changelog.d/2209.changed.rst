@@ -1,0 +1,1 @@
+``MF4Writer`` buffers messages and writes them in chunks, which makes writing MF4 files much faster. The new ``chunk_size`` parameter sets the number of messages per chunk and frame type.
