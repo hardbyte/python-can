@@ -1,0 +1,1 @@
+``CanutilsLogWriter`` preserves supplied timestamps, including timestamps earlier than the first message, as ``candump -L`` does.

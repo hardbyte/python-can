@@ -1369,6 +1369,24 @@ class TestCanutilsFileFormat(ReaderWriterTest):
         self.assertTrue(message.is_remote_frame)
         self.assertEqual(message.dlc, dlc)
 
+    @parameterized.expand(
+        [
+            ((0.0, 10.0, 20.0, 15.0, 0.0, 5.0), [0.0, 10.0, 20.0, 15.0, 15.0, 5.0]),
+            (
+                (10.0, 20.0, 15.0, 5.0, 0.0, None, 25.0),
+                [10.0, 20.0, 15.0, 5.0, 5.0, 5.0, 25.0],
+            ),
+            ((None, 10.0, None), [0.0, 10.0, 10.0]),
+        ]
+    )
+    def test_timestamps_written_unchanged(self, timestamps, expected):
+        with can.CanutilsLogWriter(self.test_file_name) as writer:
+            for timestamp in timestamps:
+                writer(can.Message(timestamp=timestamp, arbitration_id=0x123))
+
+        with can.CanutilsLogReader(self.test_file_name) as reader:
+            self.assertEqual([msg.timestamp for msg in reader], expected)
+
     def _setup_instance(self):
         super()._setup_instance_helper(
             can.CanutilsLogWriter,
