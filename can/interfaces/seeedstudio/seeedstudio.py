@@ -101,7 +101,10 @@ class SeeedBus(BusABC):
             A list of CAN filter dictionaries. If one filter is provided,
             it will be used by the high-performance hardware filter. If
             zero or more than one filter is provided, software-based
-            filtering will be used. Defaults to None (no filtering).
+            filtering will be used. The ``extended`` key cannot be passed
+            to the hardware filter, so a filter with this key is also
+            checked in software. :meth:`~can.BusABC.set_filters` applies new
+            filters the same way. Defaults to None (no filtering).
 
         :param listen_only:
             If True, open the device in silent mode. In silent mode,
@@ -120,16 +123,6 @@ class SeeedBus(BusABC):
             raise can.CanInterfaceNotImplementedError(
                 "the serial module is not installed"
             )
-
-        can_id = 0x00
-        can_mask = 0x00
-        self._is_filtered = False
-
-        if can_filters and len(can_filters) == 1:
-            self._is_filtered = True
-            hw_filter = can_filters[0]
-            can_id = hw_filter["can_id"]
-            can_mask = hw_filter["can_mask"]
 
         self.bit_rate = bitrate
         self.frame_type = frame_type
@@ -159,8 +152,9 @@ class SeeedBus(BusABC):
         self.op_mode = operation_mode
         # in listen-only mode, sending is only possible with loopback
         self._send_blocked = operation_mode == "silent"
-        self.filter_id = struct.pack("<I", can_id)
-        self.mask_id = struct.pack("<I", can_mask)
+        # set by _apply_filters()
+        self._is_filtered = False
+        self.filter_id = self.mask_id = struct.pack("<I", 0)
         self._can_protocol = CanProtocol.CAN_20
 
         if not channel:
@@ -176,8 +170,26 @@ class SeeedBus(BusABC):
                 "could not create the serial device"
             ) from error
 
+        # BusABC.__init__ calls _apply_filters(), which sends the init frame
         super().__init__(channel=channel, can_filters=can_filters, **kwargs)
+
+    def _apply_filters(self, filters: CanFilters | None) -> None:
+        can_id = 0x00
+        can_mask = 0x00
+        is_filtered = False
+        self._is_filtered = False
+
+        if filters and len(filters) == 1:
+            hw_filter = filters[0]
+            can_id = hw_filter["can_id"]
+            can_mask = hw_filter["can_mask"]
+            # the extended key cannot be passed to the device
+            is_filtered = "extended" not in hw_filter
+
+        self.filter_id = struct.pack("<I", can_id)
+        self.mask_id = struct.pack("<I", can_mask)
         self.init_frame()
+        self._is_filtered = is_filtered
 
     def shutdown(self):
         """
@@ -186,10 +198,10 @@ class SeeedBus(BusABC):
         super().shutdown()
         self.ser.close()
 
-    def init_frame(self):
+    def init_frame(self) -> None:
         """
         Send init message to setup the device for comms. this is called during
-        interface creation.
+        interface creation and by :meth:`~can.BusABC.set_filters`.
         """
         byte_msg = bytearray()
         byte_msg.append(0xAA)  # Frame Start Byte 1
