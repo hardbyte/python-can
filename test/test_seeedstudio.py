@@ -152,7 +152,7 @@ def test_set_filters(filters, can_id, can_mask, extended_frame, received) -> Non
         single filter without the extended key, and drops it when the
         software check of the filters fails.
     """
-    port = serial_for_url("loop://", timeout=0.01)
+    port = serial_for_url("loop://", timeout=0)
     with patch(
         "can.interfaces.seeedstudio.seeedstudio.serial.Serial", return_value=port
     ):
@@ -185,7 +185,7 @@ def test_set_filters_write_error() -> None:
     Evaluate:
         set_filters raises CanInitializationError and recv drops the frame.
     """
-    port = serial_for_url("loop://", timeout=0.01)
+    port = serial_for_url("loop://", timeout=0)
     with patch(
         "can.interfaces.seeedstudio.seeedstudio.serial.Serial", return_value=port
     ):
