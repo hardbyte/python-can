@@ -170,3 +170,32 @@ def test_set_filters(filters, can_id, can_mask, extended_frame, received) -> Non
         port.write(bytes([0xAA, 0xC1, 0x23, 0x01, 0xFF, 0x55]))
     assert (bus.recv(0) is not None) == received
     bus.shutdown()
+
+
+def test_set_filters_write_error() -> None:
+    """
+    Test Scope:
+        Filtering after set_filters fails to send the init frame.
+    Preconditions:
+        A bus on a loopback serial port, which does not filter, created with
+        a single filter for ID 0x456.
+    Events:
+        Make the serial write fail, call set_filters with a single filter for
+        ID 0x789, then let the device deliver a standard frame with ID 0x123.
+    Evaluate:
+        set_filters raises CanInitializationError and recv drops the frame.
+    """
+    port = serial_for_url("loop://", timeout=0.01)
+    with patch(
+        "can.interfaces.seeedstudio.seeedstudio.serial.Serial", return_value=port
+    ):
+        bus = SeeedBus("port", can_filters=[{"can_id": 0x456, "can_mask": 0x7FF}])
+    port.read(20)
+    with (
+        patch.object(port, "write", side_effect=OSError),
+        pytest.raises(can.CanInitializationError),
+    ):
+        bus.set_filters([{"can_id": 0x789, "can_mask": 0x7FF}])
+    port.write(bytes([0xAA, 0xC1, 0x23, 0x01, 0xFF, 0x55]))
+    assert bus.recv(0) is None
+    bus.shutdown()
