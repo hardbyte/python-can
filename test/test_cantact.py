@@ -80,6 +80,34 @@ class CantactTest(unittest.TestCase):
         cantact.MockInterface.recv.assert_called()
         self.assertIsNone(frame)
 
+    def test_recv_timeout_none(self):
+        """
+        Test Scope:
+            recv() keeps waiting for timeout=None and float("inf").
+        Preconditions:
+            A mocked CANtact device whose recv() rejects timeouts outside the
+            u64 range like the cantact driver, returns no frame on the first
+            call and a frame on the second.
+        Events:
+            Call recv() with timeout=None and with timeout=float("inf").
+        Evaluate:
+            The message from the driver is returned.
+        """
+        bus = can.Bus(channel=0, interface="cantact", _testing=True)
+
+        def u64_recv(timeout_ms: int):
+            if not 0 <= timeout_ms < 2**64:
+                raise OverflowError("can't convert to u64")
+            return next(frames)
+
+        for timeout in (None, float("inf")):
+            with self.subTest(timeout=timeout):
+                frames = iter([None, cantact.mock_recv(1)])
+                with patch.object(bus.interface, "recv", side_effect=u64_recv):
+                    msg = bus.recv(timeout=timeout)
+                self.assertEqual(msg.arbitration_id, 0x123)
+        bus.shutdown()
+
     def test_listen_only(self):
         """
         Test Scope:
