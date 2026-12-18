@@ -1,10 +1,12 @@
 """Tests for the gs_usb interface."""
 
+import copy
 from unittest.mock import MagicMock, patch
 
 import pytest
 from gs_usb.gs_usb_frame import GS_USB_NONE_ECHO_ID
 
+import can
 from can.interfaces.gs_usb import (
     GsUsbBus,
     _find_gs_usb_devices,
@@ -127,3 +129,24 @@ def test_recv_internal_timeout_is_never_zero_milliseconds(
 
     assert bus._recv_internal(timeout) == (None, False)
     assert device.read.call_args.kwargs["timeout_ms"] == timeout_ms
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        can.Message(arbitration_id=0x123, data=[1, 2], is_extended_id=False),
+        can.Message(arbitration_id=0x123, is_extended_id=False),
+        can.Message(arbitration_id=0x123, is_remote_frame=True, dlc=3),
+    ],
+)
+def test_send_does_not_modify_message(gs_usb_device, msg):
+    """Padding the data to 8 bytes for the USB frame must not change the sent message."""
+    bus, device = gs_usb_device
+    expected = copy.deepcopy(msg)
+
+    bus.send(msg)
+
+    sent = device.send.call_args.args[0]
+    assert bytes(sent.data) == bytes(expected.data).ljust(8, b"\x00")
+    assert sent.can_dlc == expected.dlc
+    assert msg.equals(expected)

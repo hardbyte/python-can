@@ -142,14 +142,15 @@ class GsUsbBus(can.BusABC):
         if msg.is_error_frame:
             can_id = can_id | CAN_ERR_FLAG
 
-        # Pad message data
-        msg.data.extend([0x00] * (CAN_MAX_DLC - len(msg.data)))
+        # Pad a copy of the message data, the caller's message must stay untouched
+        data = bytearray(msg.data)
+        data.extend([0x00] * (CAN_MAX_DLC - len(data)))
 
         frame = GsUsbFrame()
         frame.can_id = can_id
         frame.can_dlc = msg.dlc
         frame.timestamp_us = 0  # timestamp frame field is only useful on receive
-        frame.data = list(msg.data)
+        frame.data = list(data)
 
         try:
             self.gs_usb.send(frame)
