@@ -303,7 +303,11 @@ class slcanBus(BusABC):
                         break
                     continue
 
-                string = self._buffer[: i + 1].decode()
+                # Line noise can produce bytes that are not valid UTF-8. Raising
+                # here would leave them in the buffer, so every later read would
+                # fail on the same bytes. Replacement characters make the line
+                # fail to parse as a frame, so that it is dropped.
+                string = self._buffer[: i + 1].decode(errors="replace")
                 del self._buffer[: i + 1]
                 return string
 
