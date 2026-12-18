@@ -1,0 +1,1 @@
+Fixed ``MF4Reader`` failing to read CAN data frames with the upcoming asammdf 9 or when their payloads are stored as packed scalars instead of byte arrays, and ``MF4Writer`` not setting the unit of the ``OriginalTime`` member with asammdf 9.

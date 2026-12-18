@@ -213,11 +213,13 @@ class MF4Writer(BinaryIOMessageWriter):
         )
 
         # Set the unit on the channels, since asammdf before 8.8.0 ignores
-        # units in dtype metadata
+        # units in dtype metadata. asammdf 9 keeps the members of a structure
+        # in the composition of the structure channel.
         for group in self._mdf.groups:
             for ch in group.channels:
-                if ch.name.endswith(".OriginalTime"):
-                    ch.unit = "s"
+                for member in [ch, *(getattr(ch, "composition", None) or ())]:
+                    if member.name.endswith(".OriginalTime"):
+                        member.unit = "s"
 
         self._std_buffer = np.zeros(1, dtype=STD_DTYPE)
         self._err_buffer = np.zeros(1, dtype=ERR_DTYPE)
@@ -420,9 +422,11 @@ class MF4Reader(BinaryIOMessageReader):
                     kv: dict[str, Any] = {
                         "timestamp": float(times[i]) + self._start_timestamp,
                         "arbitration_id": int(data["CAN_DataFrame.ID"][i]) & 0x1FFFFFFF,
-                        "data": data["CAN_DataFrame.DataBytes"][i][
+                        # A one-record slice also works with asammdf 9, which
+                        # returns array members as records with a single field.
+                        "data": data["CAN_DataFrame.DataBytes"][i : i + 1].tobytes()[
                             :data_length
-                        ].tobytes(),
+                        ],
                     }
 
                     if "CAN_DataFrame.BusChannel" in names:
