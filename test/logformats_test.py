@@ -1669,6 +1669,7 @@ class TestMF4FileFormat(ReaderWriterTest):
                     ),
                 )
                 for field in mf4.ERR_DTYPE.names
+                if field != "CAN_ErrorFrame.OriginalTime"
             ]
         )
         samples = mf4.np.zeros(2, dtype=dtype)
@@ -1802,28 +1803,113 @@ class TestMF4FileFormat(ReaderWriterTest):
                 mdf.get("CAN_RemoteFrame.BusChannel").samples.tolist(), [3]
             )
 
-    def test_writer_starts_at_first_message(self):
+    def test_writer_timestamps(self):
+        """
+        Test Scope:
+            Time stamps that MF4Writer writes and MF4Reader reads back.
+        Preconditions:
+            A data frame timestamp before the writer is created, whose
+            sub-microsecond part rounds up.
+        Events:
+            Write data frames 0 s, 2 s and 1 s after that timestamp, then error
+            frames 1.5 s and 1 s and a remote frame -1 s after it. Read the
+            file with asammdf and with MF4Reader.
+        Evaluate:
+            The start time of the file is the first timestamp, and no master
+            time stamp is before it. The master time stamps are 0 s, 2 s and
+            2 s for the data frames, 1.5 s for both error frames and 0 s for
+            the remote frame. The OriginalTime members have the unit s.
+            MF4Reader returns the messages in the order of the master time
+            stamps, with their written timestamps.
+        """
         path = Path(self.test_file_name).with_suffix(".mf4")
         self.addCleanup(path.unlink, missing_ok=True)
 
-        # A time before the writer was created, whose sub-microsecond part
-        # rounds up
         start = 1_700_000_000.0000007
+        messages = [can.Message(timestamp=start + offset) for offset in (0, 2, 1)]
+        for offset in (1.5, 1):
+            messages.append(can.Message(timestamp=start + offset, is_error_frame=True))
+        messages.append(can.Message(timestamp=start - 1, is_remote_frame=True))
         with can.MF4Writer(path) as writer:
-            for offset in (0, 2, 1):
-                writer(can.Message(timestamp=start + offset))
+            for msg in messages:
+                writer(msg)
 
         with asammdf.MDF(path) as mdf:
             self.assertAlmostEqual(mdf.header.start_time.timestamp(), start, delta=1e-6)
-            offsets = mdf.get("CAN_DataFrame.ID").timestamps.tolist()
-            self.assertGreaterEqual(min(offsets), 0.0)
+            for name, expected in (
+                ("CAN_DataFrame", (0, 2, 2)),
+                ("CAN_ErrorFrame", (1.5, 1.5)),
+                ("CAN_RemoteFrame", (0,)),
+            ):
+                self.assertEqual(mdf.get(f"{name}.OriginalTime").unit, "s")
+                offsets = mdf.get(f"{name}.ID").timestamps.tolist()
+                self.assertGreaterEqual(min(offsets), 0.0)
+                for exp, actual in zip(expected, offsets, strict=True):
+                    self.assertAlmostEqual(exp, actual, delta=1e-6)
 
         with can.MF4Reader(path) as reader:
             timestamps = [msg.timestamp for msg in reader]
-        # The third message is older than the second, so it gets the second's
-        # timestamp
-        for expected, actual in zip((0, 2, 2), timestamps, strict=True):
+        # The remote frame comes first: its master time stamp is the start time,
+        # while the first data frame is the sub-microsecond part after it
+        for expected, actual in zip((-1, 0, 1.5, 1, 2, 1), timestamps, strict=True):
             self.assertAlmostEqual(start + expected, actual, delta=1e-6)
+
+    def test_reader_original_time(self):
+        """
+        Test Scope:
+            MF4Reader with bus events that have an OriginalTime member.
+        Preconditions:
+            An MF4 file built with asammdf, whose OriginalTime values are out of
+            order with the master time stamps: a data frame group with master
+            time stamps 0 s and 1 s and OriginalTime 0 s and 5 s, an error frame
+            group with master time stamp 2 s and OriginalTime -1 s, and a remote
+            frame group with master time stamp 3 s and OriginalTime -2 s.
+        Events:
+            Read the file with MF4Reader.
+        Evaluate:
+            The messages come in the order of the master time stamps, and each
+            timestamp is the start time of the file plus OriginalTime.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        std_samples = mf4.np.zeros(2, dtype=mf4.STD_DTYPE)
+        std_samples["CAN_DataFrame.OriginalTime"] = [0.0, 5.0]
+        err_samples = mf4.np.zeros(1, dtype=mf4.ERR_DTYPE)
+        err_samples["CAN_ErrorFrame.OriginalTime"] = [-1.0]
+        rtr_samples = mf4.np.zeros(1, dtype=mf4.RTR_DTYPE)
+        rtr_samples["CAN_RemoteFrame.OriginalTime"] = [-2.0]
+
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        source = asammdf.blocks.v4_blocks.SourceInformation(
+            source_type=asammdf.Source.SOURCE_BUS,
+            bus_type=asammdf.Source.BUS_TYPE_CAN,
+        )
+        with asammdf.MDF(version="4.10") as mdf:
+            mdf.header.start_time = start
+            for name, samples, timestamps in (
+                ("CAN_DataFrame", std_samples, [0.0, 1.0]),
+                ("CAN_ErrorFrame", err_samples, [2.0]),
+                ("CAN_RemoteFrame", rtr_samples, [3.0]),
+            ):
+                mdf.append(
+                    asammdf.Signal(
+                        name=name,
+                        samples=samples,
+                        timestamps=mf4.np.array(timestamps),
+                        source=source,
+                    )
+                )
+            for group in mdf.groups:
+                group.channel_group.flags |= (
+                    asammdf.blocks.v4_constants.FLAG_CG_BUS_EVENT
+                )
+            mdf.save(path, overwrite=True)
+
+        with can.MF4Reader(path) as reader:
+            timestamps = [msg.timestamp - start.timestamp() for msg in reader]
+
+        self.assertEqual(timestamps, [0.0, 5.0, -1.0, -2.0])
 
     def _setup_instance(self):
         super()._setup_instance_helper(
