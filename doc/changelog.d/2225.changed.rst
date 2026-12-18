@@ -1,0 +1,1 @@
+``MF4Writer`` keeps the timestamps from decreasing within each channel group (data, error and remote frames) instead of across all messages, and ``MF4Reader`` takes the timestamp of a message from the ``OriginalTime`` member of the bus event if the file has one.

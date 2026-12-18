@@ -1,0 +1,1 @@
+``CanutilsLogWriter`` uses the previous written timestamp for messages with timestamp 0 or ``None``. It uses zero when the first message has no timestamp.

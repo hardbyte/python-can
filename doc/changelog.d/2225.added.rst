@@ -1,0 +1,1 @@
+``MF4Writer`` stores the timestamp of each message in the ``OriginalTime`` member of the bus event, so ``MF4Reader`` returns the original timestamps of messages whose written timestamps had to be raised.
