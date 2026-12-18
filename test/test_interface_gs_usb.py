@@ -147,8 +147,6 @@ def test_send_does_not_modify_message(gs_usb_device, msg):
     bus.send(msg)
 
     sent = device.send.call_args.args[0]
-    assert len(sent.data) == 8
+    assert bytes(sent.data) == bytes(expected.data).ljust(8, b"\x00")
     assert sent.can_dlc == expected.dlc
-    assert msg.data == expected.data
     assert msg.equals(expected)
-    msg._check()
