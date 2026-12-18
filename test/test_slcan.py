@@ -495,6 +495,20 @@ class slcanTestCase(unittest.TestCase):
                 self.assertEqual(msg.dlc, 3)
                 self.assertSequenceEqual(msg.data, [0x11, 0x22, 0x33])
 
+    def test_recv_non_utf8_bytes_are_dropped(self):
+        valid = b"t4563112233\r"
+        for noise in (
+            b"\xff\r",  # on its own
+            b"\xfft1231AA\r",  # in front of a frame
+            b"t123\xff1AA\r",  # inside a frame
+        ):
+            with self.subTest(noise=noise):
+                self.serial.set_input_buffer(noise + valid)
+                msg = self.bus.recv(1)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.arbitration_id, 0x456)
+                self.assertSequenceEqual(msg.data, [0x11, 0x22, 0x33])
+
     def test_recv_frame_with_timestamp(self):
         self.serial.set_input_buffer(b"t1232AABB1A2B\r")
         msg = self.bus.recv(TIMEOUT)
