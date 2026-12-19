@@ -350,16 +350,17 @@ class BLFReader(BinaryIOMessageReader):
                     valid_bytes,
                     can_data,
                 ) = members
+                is_fd = bool(fd_flags & EDL) or valid_bytes > 8
                 yield Message(
                     timestamp=timestamp,
                     arbitration_id=can_id & 0x1FFFFFFF,
                     is_extended_id=bool(can_id & CAN_MSG_EXT),
                     is_remote_frame=bool(flags & REMOTE_FLAG),
-                    is_fd=bool(fd_flags & 0x1),
+                    is_fd=is_fd,
                     is_rx=not bool(flags & DIR),
                     bitrate_switch=bool(fd_flags & 0x2),
                     error_state_indicator=bool(fd_flags & 0x4),
-                    dlc=dlc2len(dlc),
+                    dlc=dlc2len(dlc) if is_fd else min(dlc, 8),
                     data=can_data[:valid_bytes],
                     channel=channel - 1,
                 )
@@ -391,17 +392,18 @@ class BLFReader(BinaryIOMessageReader):
                 msg_data_offset = pos + can_fd_64_msg_size
                 msg_data = data[msg_data_offset : msg_data_offset + data_field_length]
                 msg_data = msg_data.ljust(valid_bytes, b"\x00")
+                is_fd = bool(fd_flags & 0x1000) or valid_bytes > 8
 
                 yield Message(
                     timestamp=timestamp,
                     arbitration_id=can_id & 0x1FFFFFFF,
                     is_extended_id=bool(can_id & CAN_MSG_EXT),
                     is_remote_frame=bool(fd_flags & 0x0010),
-                    is_fd=bool(fd_flags & 0x1000),
+                    is_fd=is_fd,
                     is_rx=not direction,
                     bitrate_switch=bool(fd_flags & 0x2000),
                     error_state_indicator=bool(fd_flags & 0x4000),
-                    dlc=dlc2len(dlc),
+                    dlc=dlc2len(dlc) if is_fd else min(dlc, 8),
                     data=msg_data,
                     channel=channel - 1,
                 )
