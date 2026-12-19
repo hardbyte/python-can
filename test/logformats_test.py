@@ -1758,8 +1758,7 @@ class TestMF4FileFormat(ReaderWriterTest):
                 raw, dtype=mf4.np.dtype(storage)
             )[0]
         samples[f"CAN_{frame}.DataLength"] = length
-        samples[f"CAN_{frame}.ID"] = 0x12345
-        samples[f"CAN_{frame}.IDE"] = 1
+        samples[f"CAN_{frame}.ID"] = 0x80012345
         samples[f"CAN_{frame}.BusChannel"] = 2
         samples[f"CAN_{frame}.EDL"] = int(fd)
         samples[f"CAN_{frame}.BRS"] = int(fd)
@@ -1881,6 +1880,165 @@ class TestMF4FileFormat(ReaderWriterTest):
             self.assertEqual(
                 mdf.get("CAN_RemoteFrame.BusChannel").samples.tolist(), [3]
             )
+
+    def test_writer_extended_id_bit_31(self):
+        """
+        Test Scope:
+            The ID and IDE members that MF4Writer writes.
+        Preconditions:
+            A data frame, an error frame and a remote frame, each once with the
+            standard ID 0x123 and once with the extended ID 0x1ABCDE.
+        Events:
+            Write the messages with MF4Writer and read the file with asammdf.
+        Evaluate:
+            In each channel group, the ID of the extended frame has bit 31 set
+            and the ID of the standard frame has not; IDE is 0 for the standard
+            and 1 for the extended frame. IDE is a 1-bit member of the frame
+            structure on bit 31 of the little-endian ID.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        kinds = ({}, {"is_error_frame": True}, {"is_remote_frame": True})
+        with can.MF4Writer(path) as writer:
+            for kind in kinds:
+                for arbitration_id, is_extended_id in (
+                    (0x123, False),
+                    (0x1ABCDE, True),
+                ):
+                    writer(
+                        can.Message(
+                            arbitration_id=arbitration_id,
+                            is_extended_id=is_extended_id,
+                            **kind,
+                        )
+                    )
+
+        with asammdf.MDF(path) as mdf:
+            for name in ("CAN_DataFrame", "CAN_ErrorFrame", "CAN_RemoteFrame"):
+                self.assertEqual(
+                    mdf.get(f"{name}.ID").samples.tolist(), [0x123, 0x801ABCDE]
+                )
+                self.assertEqual(mdf.get(f"{name}.IDE").samples.tolist(), [0, 1])
+                ((group, id_index),) = mdf.whereis(f"{name}.ID")
+                ((_, ide_index),) = mdf.whereis(f"{name}.IDE")
+                id_ch, ide_ch = (
+                    mdf.groups[group].channels[i] for i in (id_index, ide_index)
+                )
+                self.assertEqual(
+                    (ide_ch.byte_offset, ide_ch.bit_offset, ide_ch.bit_count),
+                    (id_ch.byte_offset + 3, 7, 1),
+                )
+                self.assertIn(f"{name}.IDE", mdf.get(name).samples.dtype.names)
+
+    @parameterized.expand(
+        [
+            ("without_ide", False, [0x123, 0x801ABCDE]),
+            ("ide_byte", True, [0x123, 0x1ABCDE]),
+        ]
+    )
+    def test_reader_extended_id(self, _name, ide, can_ids):
+        """
+        Test Scope:
+            MF4Reader with bus events that have no IDE member, and with bus
+            events that have IDE as a separate byte.
+        Preconditions:
+            An MF4 file built with asammdf, with a data frame, an error frame
+            and a remote frame group. Without IDE member, each group holds the
+            ID 0x123 and the ID 0x801ABCDE (0x1ABCDE with bit 31 set). With an
+            IDE byte, each group holds the ID 0x123 with IDE 0 and the ID
+            0x1ABCDE with IDE 1, both without bit 31.
+        Events:
+            Read the file with MF4Reader.
+        Evaluate:
+            In each group, the first message has the standard ID 0x123 and the
+            second the extended ID 0x1ABCDE.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        source = asammdf.blocks.v4_blocks.SourceInformation(
+            source_type=asammdf.Source.SOURCE_BUS,
+            bus_type=asammdf.Source.BUS_TYPE_CAN,
+        )
+        with asammdf.MDF(version="4.10") as mdf:
+            for index, (name, full_dtype) in enumerate(
+                (
+                    ("CAN_DataFrame", mf4.STD_DTYPE),
+                    ("CAN_ErrorFrame", mf4.ERR_DTYPE),
+                    ("CAN_RemoteFrame", mf4.RTR_DTYPE),
+                )
+            ):
+                dtype = mf4.np.dtype(
+                    [(field, full_dtype[field]) for field in full_dtype.names]
+                    + ([(f"{name}.IDE", "<u1")] if ide else [])
+                )
+                samples = mf4.np.zeros(2, dtype=dtype)
+                samples[f"{name}.ID"] = can_ids
+                if ide:
+                    samples[f"{name}.IDE"] = [0, 1]
+                mdf.append(
+                    asammdf.Signal(
+                        name=name,
+                        samples=samples,
+                        timestamps=mf4.np.array([index, index + 0.5]),
+                        source=source,
+                    )
+                )
+            for group in mdf.groups:
+                group.channel_group.flags |= (
+                    asammdf.blocks.v4_constants.FLAG_CG_BUS_EVENT
+                )
+            mdf.save(path, overwrite=True)
+
+        with can.MF4Reader(path) as reader:
+            ids = [(msg.arbitration_id, msg.is_extended_id) for msg in reader]
+
+        self.assertEqual(ids, [(0x123, False), (0x1ABCDE, True)] * 3)
+
+    def test_reader_error_frame_without_id(self):
+        """
+        Test Scope:
+            MF4Reader with error frames that have no ID member.
+        Preconditions:
+            An MF4 file built with asammdf, with one error frame group without
+            ID and IDE members that holds one frame.
+        Events:
+            Read the file with MF4Reader.
+        Evaluate:
+            The reader returns one error frame with the arbitration ID 0.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        dtype = mf4.np.dtype(
+            [
+                (field, mf4.ERR_DTYPE[field])
+                for field in mf4.ERR_DTYPE.names
+                if field != "CAN_ErrorFrame.ID"
+            ]
+        )
+        with asammdf.MDF(version="4.10") as mdf:
+            mdf.append(
+                asammdf.Signal(
+                    name="CAN_ErrorFrame",
+                    samples=mf4.np.zeros(1, dtype=dtype),
+                    timestamps=mf4.np.array([0.0]),
+                    source=asammdf.blocks.v4_blocks.SourceInformation(
+                        source_type=asammdf.Source.SOURCE_BUS,
+                        bus_type=asammdf.Source.BUS_TYPE_CAN,
+                    ),
+                )
+            )
+            mdf.groups[
+                0
+            ].channel_group.flags |= asammdf.blocks.v4_constants.FLAG_CG_BUS_EVENT
+            mdf.save(path, overwrite=True)
+
+        with can.MF4Reader(path) as reader:
+            frames = [(msg.is_error_frame, msg.arbitration_id) for msg in reader]
+
+        self.assertEqual(frames, [(True, 0)])
 
     def test_writer_timestamps(self):
         """

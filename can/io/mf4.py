@@ -6,6 +6,7 @@ the ASAM MDF standard (see https://www.asam.net/standards/detail/mdf/)
 """
 
 import abc
+import copy
 import heapq
 import logging
 from collections.abc import Generator, Iterator
@@ -37,7 +38,6 @@ try:
         [
             ("CAN_DataFrame.BusChannel", "<u1"),
             ("CAN_DataFrame.ID", "<u4"),
-            ("CAN_DataFrame.IDE", "<u1"),
             ("CAN_DataFrame.DLC", "<u1"),
             ("CAN_DataFrame.DataLength", "<u1"),
             ("CAN_DataFrame.DataBytes", "(64,)u1"),
@@ -53,7 +53,6 @@ try:
         [
             ("CAN_ErrorFrame.BusChannel", "<u1"),
             ("CAN_ErrorFrame.ID", "<u4"),
-            ("CAN_ErrorFrame.IDE", "<u1"),
             ("CAN_ErrorFrame.DLC", "<u1"),
             ("CAN_ErrorFrame.DataLength", "<u1"),
             ("CAN_ErrorFrame.DataBytes", "(64,)u1"),
@@ -69,7 +68,6 @@ try:
         [
             ("CAN_RemoteFrame.BusChannel", "<u1"),
             ("CAN_RemoteFrame.ID", "<u4"),
-            ("CAN_RemoteFrame.IDE", "<u1"),
             ("CAN_RemoteFrame.DLC", "<u1"),
             ("CAN_RemoteFrame.DataLength", "<u1"),
             ("CAN_RemoteFrame.Dir", "<u1"),
@@ -221,6 +219,37 @@ class MF4Writer(BinaryIOMessageWriter):
                     if member.name.endswith(".OriginalTime"):
                         member.unit = "s"
 
+        # Store IDE as a 1-bit channel on bit 31 of the little-endian 32-bit
+        # ID (byte offset + 3, bit 7), so that IDE and ID cannot contradict
+        # each other. asammdf cannot build overlapping channels from a dtype,
+        # so add the channel to each group; the writer only extends and saves
+        # the groups, so asammdf's lookup caches need no update.
+        for group_index, group in enumerate(self._mdf.groups):
+            # The frame structure is channel 1. asammdf 9 keeps its members in
+            # its composition, earlier versions in the channels of the group.
+            members = getattr(group.channels[1], "composition", None)
+            ide = copy.deepcopy(
+                next(
+                    ch
+                    for ch in (group.channels if members is None else members)
+                    if ch.name.endswith(".ID")
+                )
+            )
+            ide.name += "E"
+            # asammdf 9 lists the name of the ID member as a display name
+            ide.display_names = {}
+            ide.byte_offset += 3
+            ide.bit_offset = 7
+            ide.bit_count = 1
+            # Add IDE as the last member of the frame structure
+            if members is not None:
+                group.channels[1].composition = [*members, ide]
+                continue
+            group.channels.append(ide)
+            group.signal_data.append(None)
+            group.channel_dependencies[1].append((group_index, len(group.channels) - 1))
+            group.channel_dependencies.append(None)
+
         self._std_buffer = np.zeros(1, dtype=STD_DTYPE)
         self._err_buffer = np.zeros(1, dtype=ERR_DTYPE)
         self._rtr_buffer = np.zeros(1, dtype=RTR_DTYPE)
@@ -270,11 +299,15 @@ class MF4Writer(BinaryIOMessageWriter):
         self._group_timestamps[group] = self.last_timestamp
         timestamp = self.last_timestamp - self._start_time
 
+        # Bit 31 of the ID marks an extended ID
+        can_id = msg.arbitration_id
+        if msg.is_extended_id:
+            can_id |= CAN_MSG_EXT
+
         if msg.is_remote_frame:
             self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel
 
-            self._rtr_buffer["CAN_RemoteFrame.ID"] = msg.arbitration_id
-            self._rtr_buffer["CAN_RemoteFrame.IDE"] = int(msg.is_extended_id)
+            self._rtr_buffer["CAN_RemoteFrame.ID"] = can_id
             self._rtr_buffer["CAN_RemoteFrame.Dir"] = 0 if msg.is_rx else 1
             self._rtr_buffer["CAN_RemoteFrame.DLC"] = msg.dlc
             self._rtr_buffer["CAN_RemoteFrame.OriginalTime"] = original_time
@@ -285,8 +318,7 @@ class MF4Writer(BinaryIOMessageWriter):
         elif msg.is_error_frame:
             self._err_buffer["CAN_ErrorFrame.BusChannel"] = channel
 
-            self._err_buffer["CAN_ErrorFrame.ID"] = msg.arbitration_id
-            self._err_buffer["CAN_ErrorFrame.IDE"] = int(msg.is_extended_id)
+            self._err_buffer["CAN_ErrorFrame.ID"] = can_id
             self._err_buffer["CAN_ErrorFrame.Dir"] = 0 if msg.is_rx else 1
             self._err_buffer["CAN_ErrorFrame.OriginalTime"] = original_time
             data = msg.data
@@ -310,8 +342,7 @@ class MF4Writer(BinaryIOMessageWriter):
         else:
             self._std_buffer["CAN_DataFrame.BusChannel"] = channel
 
-            self._std_buffer["CAN_DataFrame.ID"] = msg.arbitration_id
-            self._std_buffer["CAN_DataFrame.IDE"] = int(msg.is_extended_id)
+            self._std_buffer["CAN_DataFrame.ID"] = can_id
             self._std_buffer["CAN_DataFrame.Dir"] = 0 if msg.is_rx else 1
             self._std_buffer["CAN_DataFrame.OriginalTime"] = original_time
             data = msg.data
@@ -440,6 +471,10 @@ class MF4Reader(BinaryIOMessageReader):
                             kv["is_rx"] = int(data["CAN_DataFrame.Dir"][i]) == 0
                     if "CAN_DataFrame.IDE" in names:
                         kv["is_extended_id"] = bool(data["CAN_DataFrame.IDE"][i])
+                    else:
+                        kv["is_extended_id"] = bool(
+                            int(data["CAN_DataFrame.ID"][i]) & CAN_MSG_EXT
+                        )
                     if "CAN_DataFrame.EDL" in names:
                         kv["is_fd"] = bool(data["CAN_DataFrame.EDL"][i])
                     if "CAN_DataFrame.BRS" in names:
@@ -485,6 +520,10 @@ class MF4Reader(BinaryIOMessageReader):
                         )
                     if "CAN_ErrorFrame.IDE" in names:
                         kv["is_extended_id"] = bool(data["CAN_ErrorFrame.IDE"][i])
+                    elif "CAN_ErrorFrame.ID" in names:
+                        kv["is_extended_id"] = bool(
+                            int(data["CAN_ErrorFrame.ID"][i]) & CAN_MSG_EXT
+                        )
                     if "CAN_ErrorFrame.EDL" in names:
                         kv["is_fd"] = bool(data["CAN_ErrorFrame.EDL"][i])
                     if "CAN_ErrorFrame.BRS" in names:
@@ -542,6 +581,10 @@ class MF4Reader(BinaryIOMessageReader):
                             kv["is_rx"] = int(data["CAN_RemoteFrame.Dir"][i]) == 0
                     if "CAN_RemoteFrame.IDE" in names:
                         kv["is_extended_id"] = bool(data["CAN_RemoteFrame.IDE"][i])
+                    else:
+                        kv["is_extended_id"] = bool(
+                            int(data["CAN_RemoteFrame.ID"][i]) & CAN_MSG_EXT
+                        )
 
                     yield float(data.timestamps[i]), Message(**kv)
 
