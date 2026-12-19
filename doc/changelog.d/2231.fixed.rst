@@ -1,1 +1,1 @@
-Fixed :meth:`~can.interfaces.canalystii.CANalystIIBus.shutdown` raising ``AttributeError`` when it is called more than once.
+Fixed ``CANalystIIBus.shutdown()`` raising ``AttributeError`` when it is called more than once.
