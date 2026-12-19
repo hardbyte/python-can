@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from ._common import (
@@ -15,6 +16,75 @@ from ._common import (
 
 if TYPE_CHECKING:
     from can.typechecking import BitTimingDict
+
+
+@dataclass(frozen=True)
+class BitTimingLimits:
+    """The bit timing register limits of a CAN controller.
+
+    The defaults are the minimum ranges that every non-FD CAN controller compliant
+    with ISO 11898-1 has to support (Table 8). Controllers that report wider
+    ranges -- FDCAN controllers, for example -- should pass their own limits to
+    :meth:`BitTiming.from_sample_point` or :meth:`BitTiming.iterate_from_sample_point`
+    so that timings outside the minimum ranges are found instead of rejected::
+
+        limits = can.BitTimingLimits(tseg1_max=256, tseg2_max=128, brp_max=512)
+        can.BitTiming.from_sample_point(
+            f_clock=160_000_000,
+            bitrate=250_000,
+            sample_point=87.5,
+            limits=limits,
+        )
+
+    :raises ValueError:
+        if a range is empty or contains a value the registers cannot hold.
+    """
+
+    #: Minimum propagation + phase segment 1 length in time quanta.
+    tseg1_min: int = 2
+    #: Maximum propagation + phase segment 1 length in time quanta.
+    tseg1_max: int = 16
+    #: Minimum phase segment 2 length in time quanta.
+    tseg2_min: int = 2
+    #: Maximum phase segment 2 length in time quanta.
+    tseg2_max: int = 8
+    #: Maximum synchronization jump width in time quanta.
+    sjw_max: int = 4
+    #: Minimum bit rate prescaler value.
+    brp_min: int = 1
+    #: Maximum bit rate prescaler value.
+    brp_max: int = 32
+    #: Prescaler step: every bit rate prescaler must be a multiple of ``brp_inc``.
+    brp_inc: int = 1
+
+    def __post_init__(self) -> None:
+        for name in (
+            "tseg1_min",
+            "tseg1_max",
+            "tseg2_min",
+            "tseg2_max",
+            "sjw_max",
+            "brp_min",
+            "brp_max",
+            "brp_inc",
+        ):
+            _validate_positive(name, getattr(self, name))
+
+        if self.tseg1_min > self.tseg1_max:
+            raise ValueError(
+                f"tseg1_min (={self.tseg1_min}) must not be greater than "
+                f"tseg1_max (={self.tseg1_max})."
+            )
+        if self.tseg2_min > self.tseg2_max:
+            raise ValueError(
+                f"tseg2_min (={self.tseg2_min}) must not be greater than "
+                f"tseg2_max (={self.tseg2_max})."
+            )
+        if -(-self.brp_min // self.brp_inc) * self.brp_inc > self.brp_max:
+            raise ValueError(
+                f"[brp_min...brp_max] (=[{self.brp_min}...{self.brp_max}]) "
+                f"contains no multiple of brp_inc (={self.brp_inc})."
+            )
 
 
 class BitTiming(Mapping[str, int]):
@@ -71,8 +141,8 @@ class BitTiming(Mapping[str, int]):
             Three samples should only be used for relatively slow baudrates.
         :param bool strict:
             If True, restrict bit timings to the minimum configuration ranges, which
-            every CAN controller compliant with ISO 11898-1 has to support, and
-            require a sample point of at least 50%. This can be used to ensure
+            every CAN controller compliant with ISO 11898-1 has to support,
+            and require a sample point of at least 50%. This can be used to ensure
             compatibility across a wide variety of CAN hardware. If False, only the
             structural requirements are checked.
         :raises ValueError:
@@ -233,11 +303,17 @@ class BitTiming(Mapping[str, int]):
 
     @classmethod
     def iterate_from_sample_point(
-        cls, f_clock: int, bitrate: int, sample_point: float = 69.0
+        cls,
+        f_clock: int,
+        bitrate: int,
+        sample_point: float = 69.0,
+        limits: BitTimingLimits | None = None,
     ) -> Iterator["BitTiming"]:
         """Create a :class:`~can.BitTiming` iterator with all the solutions for a sample point.
 
-        All returned timings are valid in strict mode.
+        With ``limits=None``, all returned timings are valid in strict mode. Passing
+        an explicit :class:`~can.BitTimingLimits` only checks the structural
+        requirements, not the strict mode's bitrate range.
 
         :param int f_clock:
             The CAN system clock frequency in Hz.
@@ -245,17 +321,23 @@ class BitTiming(Mapping[str, int]):
             Bitrate in bit/s.
         :param float sample_point:
             The sample point value in percent, in the range [50...100).
+        :param limits:
+            The register limits of the controller. ``None`` (the default) uses the
+            ISO 11898-1 minimum ranges and keeps the result within strict mode.
         :raises ValueError:
             if the arguments are invalid.
         """
         _validate_positive("bitrate", bitrate)
+        strict = limits is None
+        limits = limits or BitTimingLimits()
 
         if not 50.0 <= sample_point < 100.0:
             raise ValueError(
                 f"sample_point (={sample_point}) must be in the range [50...100)%."
             )
 
-        for brp in range(1, 65):
+        first_brp = -(-limits.brp_min // limits.brp_inc) * limits.brp_inc
+        for brp in range(first_brp, limits.brp_max + 1, limits.brp_inc):
             nbt = round(f_clock / (bitrate * brp))
             if nbt < 8:
                 break
@@ -267,33 +349,36 @@ class BitTiming(Mapping[str, int]):
             segments = _nearest_segments(
                 bit_time=nbt,
                 sample_point=sample_point,
-                tseg1_min=2,
-                tseg1_max=16,
-                tseg2_min=2,
-                tseg2_max=8,
+                tseg1_min=limits.tseg1_min,
+                tseg1_max=limits.tseg1_max,
+                tseg2_min=limits.tseg2_min,
+                tseg2_max=limits.tseg2_max,
             )
             if segments is None:
                 continue
 
             tseg1, tseg2 = segments
-            sjw = min(tseg1 - 1, tseg2, 4)
+            sjw = min(tseg1 - 1, tseg2, limits.sjw_max)
 
             try:
-                bt = BitTiming(
+                yield BitTiming(
                     f_clock=f_clock,
                     brp=brp,
                     tseg1=tseg1,
                     tseg2=tseg2,
                     sjw=sjw,
-                    strict=True,
+                    strict=strict,
                 )
-                yield bt
             except ValueError:
                 continue
 
     @classmethod
     def from_sample_point(
-        cls, f_clock: int, bitrate: int, sample_point: float = 69.0
+        cls,
+        f_clock: int,
+        bitrate: int,
+        sample_point: float = 69.0,
+        limits: BitTimingLimits | None = None,
     ) -> "BitTiming":
         """Create a :class:`~can.BitTiming` instance for a sample point.
 
@@ -312,6 +397,10 @@ class BitTiming(Mapping[str, int]):
             Bitrate in bit/s.
         :param float sample_point:
             The sample point value in percent, in the range [50...100).
+        :param limits:
+            The register limits of the controller; pass the ranges the datasheet
+            reports to solve clocks the defaults cannot. ``None`` (the default) uses
+            the ISO 11898-1 minimum ranges and keeps the result within strict mode.
         :raises ValueError:
             if the arguments are invalid.
         """
@@ -322,7 +411,7 @@ class BitTiming(Mapping[str, int]):
             )
 
         possible_solutions: list[BitTiming] = list(
-            cls.iterate_from_sample_point(f_clock, bitrate, sample_point)
+            cls.iterate_from_sample_point(f_clock, bitrate, sample_point, limits=limits)
         )
 
         if not possible_solutions:

@@ -110,10 +110,10 @@ support much larger ranges than shown below.
 
 Passing ``strict=True`` restricts the bit timings to the minimum configuration
 ranges, which every CAN controller compliant with ISO 11898-1 has to support.
-This can be used to ensure compatibility across a wide variety of CAN hardware.
-In strict mode, the sample point must also be at least 50%. The timings returned
-by ``from_sample_point()`` and ``iterate_from_sample_point()`` always satisfy
-strict mode.
+This can be used to ensure compatibility across a wide variety of CAN
+hardware. In strict mode, the sample point must also be at least 50%. Unless
+custom limits are passed, the timings returned by ``from_sample_point()`` and
+``iterate_from_sample_point()`` satisfy strict mode.
 
 The strict ranges for CAN 2.0 (:class:`~can.BitTiming`) are:
 
@@ -141,6 +141,33 @@ The strict ranges for CAN FD (:class:`~can.BitTimingFd`) are:
 * **data_tseg2**: 2 to 8 TQ
 * **data_sjw**: 1 to 8 TQ and at least nom_brp // data_brp, so that it is
   large enough to correct the phase error the bit rate switch can cause
+
+Controllers with wider registers
+--------------------------------
+
+A controller whose registers reach beyond the minimum ranges is described by
+:class:`~can.BitTimingLimits`. The sample point solvers of
+:class:`~can.BitTiming` take those limits into account, so a clock whose only
+valid timings exceed the minimum ranges is solved instead of raising
+``ValueError``::
+
+    limits = can.BitTimingLimits(
+        tseg1_max=256, tseg2_max=128, sjw_max=128, brp_max=512
+    )
+    timing = can.BitTiming.from_sample_point(
+        f_clock=160_000_000,
+        bitrate=250_000,
+        sample_point=87.5,
+        limits=limits,
+    )
+
+``brp_min``, ``brp_max`` and ``brp_inc`` control which prescalers are tried;
+every tried prescaler is a multiple of ``brp_inc``. ``tseg1_min``, ``tseg1_max``,
+``tseg2_min`` and ``tseg2_max`` bound the time segments, and ``sjw_max`` caps
+the synchronization jump width. Timings found with custom limits need not
+satisfy strict mode, because the limits may allow values that the minimum
+ranges exclude. The minimum ranges are still the defaults, and passing
+``limits=None`` keeps the previous strict-mode behavior.
 
 Configuration
 -------------
@@ -191,5 +218,10 @@ Reference
 .. autoclass:: can.BitTimingFd
     :class-doc-from: both
     :show-inheritance:
+    :members:
+    :member-order: bysource
+
+.. autoclass:: can.BitTimingLimits
+    :class-doc-from: both
     :members:
     :member-order: bysource
