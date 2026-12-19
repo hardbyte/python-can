@@ -23,6 +23,7 @@ from ctypes.util import find_library
 PLATFORM = platform.system()
 IS_WINDOWS = PLATFORM == "Windows"
 IS_LINUX = PLATFORM == "Linux"
+IS_MACOS = PLATFORM == "Darwin"
 
 logger = logging.getLogger("can.pcan")
 
