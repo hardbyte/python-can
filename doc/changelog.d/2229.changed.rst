@@ -1,1 +1,0 @@
-``MF4Writer`` stores the ``IDE`` member of CAN bus events as a 1-bit channel on bit 31 of the ``ID`` member instead of a separate byte, so that the two cannot contradict each other.

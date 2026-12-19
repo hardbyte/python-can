@@ -1,1 +1,0 @@
-Fixed the ``socketcand`` handshake failing when a server reply arrived split over several reads or together with the first CAN frames.

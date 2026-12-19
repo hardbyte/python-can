@@ -1,1 +1,0 @@
-Fixed :class:`~can.interfaces.ixxat.IXXATBus` with ``fd=True`` initializing controllers that support either 11-bit or 29-bit identifiers, but not both at once, without enabling the reception of either identifier type.
