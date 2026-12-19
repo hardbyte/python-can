@@ -655,7 +655,7 @@ class IXXATBus(BusABC):
             if extended:  # parameter from configuration
                 bOpMode |= constants.CAN_OPMODE_EXTENDED  # enable 29 bits reception
         elif (
-            self._channel_capabilities.dwFeatures & constants.CAN_FEATURE_STDANDEXT
+            self._channel_capabilities.dwFeatures & constants.CAN_FEATURE_STDOREXT
         ) != 0:
             log.warning(
                 "Channel %d capabilities allow either basic or extended IDs, but not both. using %s according to parameter [extended=%s]",
