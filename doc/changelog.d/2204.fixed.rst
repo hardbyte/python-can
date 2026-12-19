@@ -1,1 +1,0 @@
-Read ``FE`` as a CAN FD frame with ESI set and ``BI`` as one with both BRS and ESI set in ``TRCReader``, as PEAK's TRC format defines them.
