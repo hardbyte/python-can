@@ -422,8 +422,8 @@ class MF4Reader(BinaryIOMessageReader):
                     kv: dict[str, Any] = {
                         "timestamp": float(times[i]) + self._start_timestamp,
                         "arbitration_id": int(data["CAN_DataFrame.ID"][i]) & 0x1FFFFFFF,
-                        # A one-record slice also works with asammdf 9, which
-                        # returns array members as records with a single field.
+                        # A one-record slice also works with asammdf 9, which can
+                        # return array members as records with a single field.
                         "data": data["CAN_DataFrame.DataBytes"][i : i + 1].tobytes()[
                             :data_length
                         ],

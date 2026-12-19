@@ -25,7 +25,7 @@ from abc import ABCMeta, abstractmethod
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO, StringIO
-from itertools import zip_longest
+from itertools import product, zip_longest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1660,50 +1660,68 @@ class TestMF4FileFormat(ReaderWriterTest):
 
     @parameterized.expand(
         [
-            ("reported_scalar", "<u4", b"\x00\x00\x00\x01", 4, False),
-            ("little_endian", "<u4", b"\x04\x03\x02\x01", 3, False),
-            ("big_endian", ">u4", b"\x01\x02\x03\x04", 3, False),
-            ("empty_scalar", "<u4", b"\x04\x03\x02\x01", 0, False),
-            ("one_byte_scalar", "u1", b"\xab", 1, False),
-            ("byte_array", "(8,)u1", bytes(range(8)), 4, False),
-            ("fd_array_truncated", "(64,)u1", bytes(range(64)), 12, True),
-            ("fd_array_full", "(64,)u1", bytes(range(64)), 64, True),
+            (f"{frame}_{name}", frame, *case)
+            for frame, (name, *case) in product(
+                ("ErrorFrame", "DataFrame"),
+                [
+                    ("reported_scalar", "<u4", b"\x00\x00\x00\x01", 4, False),
+                    ("little_endian", "<u4", b"\x04\x03\x02\x01", 3, False),
+                    ("big_endian", ">u4", b"\x01\x02\x03\x04", 3, False),
+                    ("empty_scalar", "<u4", b"\x04\x03\x02\x01", 0, False),
+                    ("one_byte_scalar", "u1", b"\xab", 1, False),
+                    ("byte_array", "(8,)u1", bytes(range(8)), 4, False),
+                    ("fd_array_truncated", "(64,)u1", bytes(range(64)), 12, True),
+                    ("fd_array_full", "(64,)u1", bytes(range(64)), 64, True),
+                ],
+            )
         ]
     )
     @unittest.skipIf(asammdf is None, "MF4 is unavailable")
-    def test_error_frame_payload(self, name, storage, payload, length, fd):
+    def test_frame_payload(self, name, frame, storage, payload, length, fd):
+        """
+        Test Scope:
+            MF4Reader with CAN data and error frames whose DataBytes member is
+            stored as a packed scalar or as a byte array.
+        Preconditions:
+            An MF4 file built with asammdf, with one bus event group of the
+            given frame type that holds two frames. The payload of the second
+            frame is the reversed payload of the first.
+        Events:
+            Read all messages with MF4Reader.
+        Evaluate:
+            The data of each message are the first DataLength bytes of its
+            payload in stored byte order, and the timestamp, ID, channel,
+            direction, frame type and FD flags match the stored values.
+        """
         from asammdf.blocks.v4_blocks import SourceInformation
         from asammdf.blocks.v4_constants import FLAG_CG_BUS_EVENT
 
+        template = mf4.ERR_DTYPE if frame == "ErrorFrame" else mf4.STD_DTYPE
         # Build the file with asammdf, since MF4Writer always uses a byte array.
         dtype = mf4.np.dtype(
             [
                 (
                     field,
-                    (
-                        storage
-                        if field == "CAN_ErrorFrame.DataBytes"
-                        else mf4.ERR_DTYPE[field]
-                    ),
+                    (storage if field == f"CAN_{frame}.DataBytes" else template[field]),
                 )
-                for field in mf4.ERR_DTYPE.names
-                if field != "CAN_ErrorFrame.OriginalTime"
+                for field in template.names
+                if field != f"CAN_{frame}.OriginalTime"
             ]
         )
         samples = mf4.np.zeros(2, dtype=dtype)
         payloads = [payload, payload[::-1]]
         for index, raw in enumerate(payloads):
-            samples["CAN_ErrorFrame.DataBytes"][index] = mf4.np.frombuffer(
+            samples[f"CAN_{frame}.DataBytes"][index] = mf4.np.frombuffer(
                 raw, dtype=mf4.np.dtype(storage)
             )[0]
-        samples["CAN_ErrorFrame.DataLength"] = length
-        samples["CAN_ErrorFrame.ID"] = 0x12345
-        samples["CAN_ErrorFrame.IDE"] = 1
-        samples["CAN_ErrorFrame.BusChannel"] = 2
-        samples["CAN_ErrorFrame.EDL"] = int(fd)
-        samples["CAN_ErrorFrame.BRS"] = int(fd)
-        samples["CAN_ErrorFrame.ESI"] = int(fd)
-        samples["CAN_ErrorFrame.Dir"] = 1
+        samples[f"CAN_{frame}.DataLength"] = length
+        samples[f"CAN_{frame}.ID"] = 0x12345
+        samples[f"CAN_{frame}.IDE"] = 1
+        samples[f"CAN_{frame}.BusChannel"] = 2
+        samples[f"CAN_{frame}.EDL"] = int(fd)
+        samples[f"CAN_{frame}.BRS"] = int(fd)
+        samples[f"CAN_{frame}.ESI"] = int(fd)
+        samples[f"CAN_{frame}.Dir"] = 1
 
         path = Path(self.test_file_name).with_suffix(".mf4")
         self.addCleanup(path.unlink, missing_ok=True)
@@ -1712,7 +1730,7 @@ class TestMF4FileFormat(ReaderWriterTest):
             mdf.header.start_time = start
             mdf.append(
                 asammdf.Signal(
-                    name="CAN_ErrorFrame",
+                    name=f"CAN_{frame}",
                     samples=samples,
                     timestamps=mf4.np.array([1.5, 2.5]),
                     source=SourceInformation(
@@ -1733,7 +1751,7 @@ class TestMF4FileFormat(ReaderWriterTest):
             self.assertEqual(msg.timestamp, start.timestamp() + 1.5 + index)
             self.assertEqual(msg.arbitration_id, 0x12345)
             self.assertEqual(msg.channel, 1)
-            self.assertTrue(msg.is_error_frame)
+            self.assertEqual(msg.is_error_frame, frame == "ErrorFrame")
             self.assertTrue(msg.is_extended_id)
             self.assertFalse(msg.is_rx)
             self.assertEqual(msg.is_fd, fd)
