@@ -344,9 +344,26 @@ def channel2int(channel: typechecking.Channel | None) -> int | None:
     if isinstance(channel, int):
         return channel
     if isinstance(channel, str):
-        match = re.match(r".*?(\d+)$", channel)
-        if match:
-            return int(match.group(1))
+        # ``$`` also matches immediately before a single trailing newline, and
+        # ``.`` never matches a newline, so the previous ``re.match(r".*?(\d+)$")``
+        # only ever matched a digit run at the end of a string that contains at
+        # most one newline, namely as its last character. Keep that semantics.
+        newline = channel.find("\n")
+        if newline != -1:
+            if newline != len(channel) - 1:
+                return None
+            channel = channel[:-1]
+        # Find the trailing run of decimal digits by scanning backwards.
+        # ``isdecimal()`` accepts the same Unicode ``Nd`` digits as ``\d``, but
+        # unlike the regex the scan does not backtrack quadratically when the
+        # match fails, so a malformed channel name (e.g. ``"0" * 300_000 +
+        # "\n0"``, as accepted by the virtual bus) can no longer stall the
+        # caller for minutes.
+        index = len(channel)
+        while index and channel[index - 1].isdecimal():
+            index -= 1
+        if index < len(channel):
+            return int(channel[index:])
     return None
 
 

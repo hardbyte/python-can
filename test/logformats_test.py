@@ -1132,6 +1132,23 @@ class TestBlfFileFormat(ReaderWriterTest):
         with can.BLFReader(self.test_file_name) as reader:
             self.assertMessagesEqual(messages, list(reader))
 
+    def test_unparsable_channel_name(self):
+        # The name "\n65535" must not be converted to 65535: the writer adds
+        # one for zero based channels, and struct.pack("<H", 65536) raises
+        # struct.error because "<H" tops out at 65535.
+        with can.BLFWriter(self.test_file_name, compression_level=0) as writer:
+            writer(
+                can.Message(
+                    timestamp=1700000000,
+                    arbitration_id=0x123,
+                    data=[1, 2, 3],
+                    channel="\n65535",
+                )
+            )
+
+        with can.BLFReader(self.test_file_name) as reader:
+            self.assertEqual([0], [message.channel for message in reader])
+
     def _prepend_blf_object(self, header_version, obj_type, obj_size):
         with can.BLFWriter(self.test_file_name, compression_level=0) as writer:
             writer(can.Message(arbitration_id=0x456, data=range(8)))
