@@ -1,0 +1,1 @@
+Fixed ``can.util.channel2int()`` taking quadratic time on long channel names it cannot convert, which could stall the ASC, BLF, TRC and MF4 writers for minutes.
