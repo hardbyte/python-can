@@ -944,6 +944,32 @@ class robotellTestCase(unittest.TestCase):
             ),
         )
 
+    def test_send_fd_frame_raises(self):
+        # The Robotell packet holds at most 8 data bytes, so an FD frame
+        # must be rejected instead of being truncated to 8 bytes.
+        for data in (bytes(range(8)), bytes(range(12)), bytes(range(64))):
+            msg = can.Message(
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_fd=True,
+                data=data,
+            )
+            with self.assertRaises(can.CanOperationError):
+                self.bus.send(msg)
+        # Nothing may be written to the serial port for rejected frames.
+        self.assertEqual(self.serial.in_waiting, 0)
+
+    def test_send_dlc_above_8_raises(self):
+        msg = can.Message(
+            arbitration_id=0x123,
+            is_extended_id=False,
+            dlc=12,
+            data=bytes(range(12)),
+        )
+        with self.assertRaises(can.CanOperationError):
+            self.bus.send(msg)
+        self.assertEqual(self.serial.in_waiting, 0)
+
     def test_when_no_fileno(self):
         with self.assertRaises(NotImplementedError):
             self.bus.fileno()

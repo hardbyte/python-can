@@ -353,6 +353,16 @@ class robotellBus(BusABC):
         return None, False
 
     def send(self, msg, timeout=None):
+        # The Robotell packet has room for at most 8 data bytes and no
+        # CAN FD flags. Without this check, an FD frame is silently
+        # truncated to 8 bytes (or raises IndexError for longer data)
+        # instead of being rejected.
+        if msg.is_fd:
+            raise CanOperationError("CAN FD is not supported by the Robotell interface")
+        if not msg.is_remote_frame and msg.dlc > 8:
+            raise CanOperationError(
+                "Robotell interface only supports frames with at most 8 data bytes"
+            )
         if timeout != self.serialPortOrig.write_timeout:
             self.serialPortOrig.write_timeout = timeout
         self._writemessage(
