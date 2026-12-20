@@ -485,6 +485,8 @@ class slcanTestCase(unittest.TestCase):
             b"t1232AABB+1A2\r",  # a timestamp with a sign
             b"t1232AABB 1A2\r",  # a timestamp with a space
             b"t1232AABB1_A2\r",  # a timestamp with an underscore
+            b"t1239" + b"00" * 9 + b"\r",  # DLC 9 means 8 data bytes, not 9
+            b"t1232AABB\a",  # a frame ended by the error byte
         ):
             with self.subTest(malformed=malformed):
                 self.serial.set_input_buffer(malformed + valid)
@@ -508,6 +510,23 @@ class slcanTestCase(unittest.TestCase):
                 self.assertIsNotNone(msg)
                 self.assertEqual(msg.arbitration_id, 0x456)
                 self.assertSequenceEqual(msg.data, [0x11, 0x22, 0x33])
+
+    def test_recv_classic_dlc_above_8(self):
+        for line, extended, remote in (
+            (b"t1239" + b"AA" * 8 + b"\r", False, False),
+            (b"T123456789" + b"AA" * 8 + b"\r", True, False),
+            (b"r1239\r", False, True),
+            (b"R123456789\r", True, True),
+        ):
+            with self.subTest(line=line):
+                self.serial.set_input_buffer(line)
+                msg = self.bus.recv(TIMEOUT)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.is_extended_id, extended)
+                self.assertEqual(msg.is_remote_frame, remote)
+                self.assertEqual(msg.dlc, 8)
+                self.assertSequenceEqual(msg.data, b"" if remote else b"\xaa" * 8)
+                msg._check()
 
     def test_recv_frame_with_timestamp(self):
         self.serial.set_input_buffer(b"t1232AABB1A2B\r")

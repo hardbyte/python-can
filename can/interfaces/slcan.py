@@ -50,6 +50,16 @@ def _decode_data(string: str, start: int, length: int) -> bytearray:
     return data
 
 
+def _classic_dlc(digit: str) -> int:
+    """Return the payload length of a Classical CAN frame from its DLC digit.
+
+    ISO 11898-1 allows a raw DLC of 9 to 15 on a Classical CAN frame, which still
+    carries 8 data bytes, so a DLC of 9 reads as 8, as :class:`~can.ASCReader`
+    reads it.
+    """
+    return min(8, int(digit))
+
+
 # Some adapters, such as the Lawicel CANUSB, can append a millisecond timestamp of four
 # hex digits to every received frame, and keep that setting across power cycles.
 _TIMESTAMP_DIGITS = 4
@@ -66,10 +76,14 @@ def _check_frame_line(
     one that reads as the first alone.
 
     :raises ValueError:
-        If the identifier is out of range, or the line holds more characters
-        than its identifier, DLC and data account for, other than an optional
-        timestamp.
+        If the line ends with the error byte rather than a carriage return, the
+        identifier is out of range, or the line holds more characters than its
+        identifier, DLC and data account for, other than an optional timestamp.
     """
+    # An adapter ends every frame line with a carriage return. A frame line that
+    # ends with the error byte lost its own terminator, and possibly more.
+    if not string.endswith("\r"):
+        raise ValueError("frame line does not end with a carriage return")
     id_digits = 8 if extended else 3
     if can_id > (0x1FFFFFFF if extended else 0x7FF):
         raise ValueError(f"identifier {can_id:#x} is out of range")
@@ -349,23 +363,23 @@ class slcanBus(BusABC):
             ):
                 # extended frame
                 canId = int(string[1:9], 16)
-                dlc = int(string[9])
+                dlc = _classic_dlc(string[9])
                 extended = True
                 data = _decode_data(string, 10, dlc)
             elif string[0] == "t":
                 # normal frame
                 canId = int(string[1:4], 16)
-                dlc = int(string[4])
+                dlc = _classic_dlc(string[4])
                 data = _decode_data(string, 5, dlc)
             elif string[0] == "r":
                 # remote frame
                 canId = int(string[1:4], 16)
-                dlc = int(string[4])
+                dlc = _classic_dlc(string[4])
                 remote = True
             elif string[0] == "R":
                 # remote extended frame
                 canId = int(string[1:9], 16)
-                dlc = int(string[9])
+                dlc = _classic_dlc(string[9])
                 extended = True
                 remote = True
             elif string[0] == "d":
