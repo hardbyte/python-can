@@ -479,6 +479,10 @@ class slcanTestCase(unittest.TestCase):
             b"t2320102\r",  # t12320102 with a digit of the identifier lost
             b"t1231AAt4561BB\r",  # two frames joined by a lost terminator
             b"t1233010203040506\r",  # more data than the DLC says
+            b"t1239001122334455667788\r",  # classic DLC of 9
+            b"T000001239001122334455667788\r",  # extended classic DLC of 9
+            b"r1239\r",  # remote DLC of 9
+            b"R000001239\r",  # extended remote DLC of 9
             b"t8000\r",  # standard identifier above 0x7FF
             b"T200000000\r",  # extended identifier above 0x1FFFFFFF
             b"t1232AABB12G4\r",  # a timestamp that is not hex

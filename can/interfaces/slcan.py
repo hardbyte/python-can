@@ -398,6 +398,11 @@ class slcanBus(BusABC):
                 data = _decode_data(string, 10, CAN_FD_DLC[dlc])
 
             if string and canId is not None:
+                if not isFd and dlc > 8:
+                    # The classic DLC digit is a data length of 0 to 8; a
+                    # larger digit is not a longer classic frame (and must
+                    # not be read through the CAN FD DLC table below)
+                    raise ValueError(f"classic DLC {dlc} is out of range")
                 _check_frame_line(
                     string, canId, extended, 0 if data is None else len(data)
                 )
@@ -416,7 +421,7 @@ class slcanBus(BusABC):
                 is_remote_frame=remote,
                 is_fd=isFd,
                 bitrate_switch=fdBrs,
-                dlc=CAN_FD_DLC[dlc],
+                dlc=CAN_FD_DLC[dlc] if isFd else dlc,
                 data=data,
             )
             return msg, False
