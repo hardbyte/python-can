@@ -1,0 +1,1 @@
+Dropped slcan frame lines that end with the error byte instead of a carriage return, and read a Classical CAN DLC of 9 as 8 data bytes instead of 9.
