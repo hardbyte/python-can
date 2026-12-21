@@ -1,0 +1,1 @@
+Fixed ``CANalystIIBus.shutdown()`` raising ``AttributeError`` when it is called more than once.

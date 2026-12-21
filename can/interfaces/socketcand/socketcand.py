@@ -183,6 +183,19 @@ def convert_can_message_to_ascii_message(can_message: can.Message) -> str:
             "socketcand cannot send remote frames, its send command has no "
             "remote request flag"
         )
+    if can_message.is_error_frame:
+        # without an error flag, the error class would be sent as the
+        # identifier of a normal data frame
+        raise can.CanOperationError(
+            "socketcand cannot send error frames, its send command has no error flag"
+        )
+    if can_message.is_fd:
+        # socketcand rejects "< send >" commands with more than 8 data bytes,
+        # and shorter frames would go out as Classical CAN frames
+        raise can.CanOperationError(
+            "socketcand cannot send CAN FD frames, its send command only "
+            "supports Classical CAN frames"
+        )
     can_id = can_message.arbitration_id
     if can_message.is_extended_id:
         can_id_string = f"{(can_id&0x1FFFFFFF):08X}"

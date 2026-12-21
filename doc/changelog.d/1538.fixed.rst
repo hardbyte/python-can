@@ -1,1 +1,0 @@
-Catch ``OSError`` when enabling ``SO_TIMESTAMPNS`` in ``SocketcanBus`` and fall back to ``time.time()`` when receive ancillary data is unavailable.

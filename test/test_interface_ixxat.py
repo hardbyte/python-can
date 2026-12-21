@@ -10,6 +10,7 @@ python setup.py test --addopts "--verbose -s test/test_interface_ixxat.py"
 """
 
 import ctypes
+import logging
 import time
 import unittest
 from collections import deque
@@ -276,6 +277,83 @@ def test_error_byte_is_not_interpreted_as_start(backend, open_bus, caplog):
         1_790_000_001.125, abs=1e-6, rel=0
     )
     assert "CAN bit stuff error" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("features", "extended", "expected_opmode", "expects_warning"),
+    [
+        (
+            constants.CAN_FEATURE_STDOREXT,
+            True,
+            constants.CAN_OPMODE_EXTENDED,
+            True,
+        ),
+        (
+            constants.CAN_FEATURE_STDOREXT,
+            False,
+            constants.CAN_OPMODE_STANDARD,
+            True,
+        ),
+        (
+            constants.CAN_FEATURE_STDOREXT | constants.CAN_FEATURE_ERRFRAME,
+            True,
+            constants.CAN_OPMODE_EXTENDED | constants.CAN_OPMODE_ERRFRAME,
+            True,
+        ),
+        (
+            constants.CAN_FEATURE_STDANDEXT,
+            True,
+            constants.CAN_OPMODE_STANDARD | constants.CAN_OPMODE_EXTENDED,
+            False,
+        ),
+        (
+            constants.CAN_FEATURE_STDANDEXT,
+            False,
+            constants.CAN_OPMODE_STANDARD,
+            False,
+        ),
+        (
+            constants.CAN_FEATURE_STDANDEXT | constants.CAN_FEATURE_STDOREXT,
+            True,
+            constants.CAN_OPMODE_STANDARD | constants.CAN_OPMODE_EXTENDED,
+            False,
+        ),
+    ],
+)
+def test_fd_opmode_uses_stdorext_and_stdandext_capabilities(
+    monkeypatch,
+    caplog,
+    features,
+    extended,
+    expected_opmode,
+    expects_warning,
+):
+    library = Mock()
+
+    def capabilities(_handle, pointer):
+        caps = pointer._obj
+        caps.dwFeatures = features
+        caps.dwTscClkFreq = 1_000_000
+        caps.dwTscDivisor = 1
+
+    library.canControlGetCaps.side_effect = capabilities
+    library.canChannelReadMessage.side_effect = canlib_vcinpl2.VCIRxQueueEmptyError()
+    monkeypatch.setattr(canlib_vcinpl2, "_canlib", library)
+
+    with caplog.at_level(logging.WARNING, logger="can.ixxat"):
+        bus = canlib_vcinpl2.IXXATBus(channel=0, extended=extended)
+        try:
+            opmode = library.canControlInitialize.call_args.args[1]
+        finally:
+            bus.shutdown()
+
+    assert opmode == expected_opmode
+    warning_text = "allow either basic or extended IDs, but not both"
+    if expects_warning:
+        assert warning_text in caplog.text
+        assert f"[extended={extended}]" in caplog.text
+    else:
+        assert warning_text not in caplog.text
 
 
 @pytest.mark.parametrize(

@@ -233,8 +233,8 @@ def _create_bus_config(config: dict[str, Any]) -> typechecking.BusConfig:
         else:
             raise TypeError("Port config must be string or integer!")
 
-        if not 0 < port < 65535:
-            raise ValueError("Port config must be inside 0-65535 range!")
+        if not 0 < port <= 65535:
+            raise ValueError("Port config must be inside 1-65535 range!")
 
     if "timing" not in config and (timing := _dict2timing(config)):
         config["timing"] = timing

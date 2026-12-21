@@ -19,19 +19,20 @@ import subprocess
 import sys
 import textwrap
 import tempfile
+import time
 import unittest
 from abc import ABCMeta, abstractmethod
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO, StringIO
-from itertools import zip_longest
+from itertools import product, zip_longest
 from pathlib import Path
 from unittest.mock import patch
 
 from parameterized import parameterized
 
 import can.io
-from can.io import asc, blf, mf4
+from can.io import blf, mf4
 
 from .data.example_data import (
     TEST_COMMENTS,
@@ -121,6 +122,28 @@ class ReaderWriterExtensionTest(unittest.TestCase):
         except NotImplementedError:
             if asammdf is not None:
                 raise
+
+    def test_gzip_multi_dot_filename(self):
+        msg = can.Message(timestamp=1_700_000_000.5, arbitration_id=0x123, data=b"\x01")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "2026.12.10.drive.asc.gz"
+            with can.Logger(path) as writer:
+                writer.on_message_received(msg)
+            with can.LogReader(path) as reader:
+                (actual,) = list(reader)
+            self.assertEqual(actual.data, msg.data)
+            with self.assertRaisesRegex(ValueError, r'"\.db\.gz"'):
+                can.LogReader(Path(directory) / "2026.12.10.capture.db.gz")
+
+    def test_logreader_gzip_forwards_kwargs(self):
+        msg = can.Message(timestamp=1_700_000_000.5, arbitration_id=0x123, data=b"\x01")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.asc.gz"
+            with can.Logger(path) as writer:
+                writer.on_message_received(msg)
+            with can.LogReader(path, relative_timestamp=False) as reader:
+                (actual,) = list(reader)
+            self.assertAlmostEqual(actual.timestamp, msg.timestamp, delta=0.001)
 
 
 class ReaderWriterTest(unittest.TestCase, ComparingMessagesTestCase, metaclass=ABCMeta):
@@ -446,11 +469,9 @@ class TestAscFileFormat(ReaderWriterTest):
 
     def test_read_absolute_time(self):
         time_from_file = "Sat Sep 30 10:06:13.191 PM 2017"
-        start_time = (
-            datetime.strptime(time_from_file, self.FORMAT_START_OF_FILE_DATE)
-            .replace(tzinfo=asc._LOCAL_TZ)
-            .timestamp()
-        )
+        start_time = datetime.strptime(
+            time_from_file, self.FORMAT_START_OF_FILE_DATE
+        ).timestamp()
 
         expected_messages = [
             can.Message(
@@ -790,7 +811,6 @@ class TestAscFileFormat(ReaderWriterTest):
             os.unlink(temp_file.name)
 
     def test_write_millisecond_handling(self):
-        tz = asc._LOCAL_TZ
         now = datetime(
             year=2017,
             month=9,
@@ -799,12 +819,11 @@ class TestAscFileFormat(ReaderWriterTest):
             minute=6,
             second=13,
             microsecond=191456,
-            tzinfo=tz,
         )
 
         with patch("can.io.asc.datetime") as mock_datetime:
             mock_datetime.now.return_value = now
-            writer = can.ASCWriter(self.test_file_name, tz=tz)
+            writer = can.ASCWriter(self.test_file_name)
 
         msg = can.Message(timestamp=now.timestamp(), arbitration_id=0x123, data=b"h")
         writer.on_message_received(msg)
@@ -825,8 +844,70 @@ class TestAscFileFormat(ReaderWriterTest):
             (read_msg,) = list(reader)
         self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=0.001)
 
+    def test_write_sub_millisecond_start(self):
+        # the header only holds milliseconds, so the offsets must keep the rest
+        msg = can.Message(timestamp=1_700_000_000.1239, arbitration_id=0x123, data=b"h")
+        with can.ASCWriter(self.test_file_name) as writer:
+            writer.on_message_received(msg)
+
+        with can.ASCReader(self.test_file_name, relative_timestamp=False) as reader:
+            (read_msg,) = list(reader)
+        self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=1e-6)
+
+    @parameterized.expand(
+        [
+            ("winter", datetime(2026, 1, 15, 11, tzinfo=UTC), "Thu Jan 15"),
+            ("summer", datetime(2026, 7, 15, 10, tzinfo=UTC), "Wed Jul 15"),
+            ("dst_start_day", datetime(2026, 3, 29, 10, tzinfo=UTC), "Sun Mar 29"),
+        ]
+    )
+    @unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset()")
+    def test_default_tz_follows_dst(self, _name, utc_time, local_day):
+        """
+        Test Scope:
+            ASCWriter and ASCReader with the default ``tz`` use local time,
+            including daylight saving time.
+        Preconditions:
+            The local timezone is Central European Time (UTC+1, UTC+2 in summer).
+        Events:
+            Write one message at 12:00 local time in winter, in summer, or on
+            the day daylight saving time starts, then read the file with
+            ``relative_timestamp=False``.
+        Evaluate:
+            The trigger block header holds 12:00, and the reader returns the
+            timestamp of the written message.
+        """
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"TZ": "CET-1CEST,M3.5.0,M10.5.0/3"}):
+            time.tzset()
+            msg = can.Message(timestamp=utc_time.timestamp(), arbitration_id=0x123)
+            with can.ASCWriter(self.test_file_name) as writer:
+                writer.on_message_received(msg)
+
+            with can.ASCReader(self.test_file_name, relative_timestamp=False) as reader:
+                (read_msg,) = list(reader)
+
+        self.assertIn(
+            f"Begin Triggerblock {local_day} 12:00:00.000 2026",
+            Path(self.test_file_name).read_text(),
+        )
+        self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=1e-6)
+
     def test_write(self):
-        tz = asc._LOCAL_TZ
+        """
+        Test Scope:
+            ASCWriter writes a message to a file, with the trigger block in the
+            timezone given as ``tz``.
+        Preconditions:
+            The current time is patched to 2017-09-30 15:06:13.191456 at UTC+5.
+            An ASCWriter is created with ``tz`` set to UTC+5.
+        Events:
+            Write one message at the patched time with 64 data bytes.
+        Evaluate:
+            The file equals ``single_frame.asc``, whose header date and trigger
+            block hold 15:06:13.191 and whose message offset is 0.000456.
+        """
+        tz = timezone(timedelta(hours=5))
         with patch("can.io.asc.datetime") as mock_datetime:
             now = datetime(
                 year=2017,
@@ -1094,6 +1175,7 @@ class TestBlfFileFormat(ReaderWriterTest):
             (blf.CAN_ERROR_EXT, blf.CAN_ERROR_EXT_STRUCT),
             (blf.CAN_FD_MESSAGE, blf.CAN_FD_MSG_STRUCT),
             (blf.CAN_FD_MESSAGE_64, blf.CAN_FD_MSG_64_STRUCT),
+            (blf.CAN_FD_ERROR_64, blf.CAN_FD_ERROR_64_STRUCT),
         )
     )
     def test_truncated_object_payload(self, version, obj_type, payload_size):
@@ -1110,6 +1192,30 @@ class TestBlfFileFormat(ReaderWriterTest):
             with self.assertRaisesRegex(blf.BLFParseError, "Invalid object size"):
                 next(iter(reader))
 
+    @parameterized.expand([(0x0000, False, 8), (0x0007, True, 12)])
+    def test_can_fd_error_frame_64_flags(self, ext_flags, is_fd, dlc):
+        header_size = blf.OBJ_HEADER_BASE_STRUCT.size + blf.OBJ_HEADER_V1_STRUCT.size
+        payload_size = blf.CAN_FD_ERROR_64_STRUCT.size + 8
+        file = self._prepend_blf_object(
+            1, blf.CAN_FD_ERROR_64, header_size + payload_size
+        )
+        offset = (
+            blf.FILE_HEADER_SIZE
+            + blf.OBJ_HEADER_BASE_STRUCT.size
+            + blf.LOG_CONTAINER_STRUCT.size
+            + header_size
+        )
+        with file.getbuffer() as buffer:
+            blf.CAN_FD_ERROR_64_STRUCT.pack_into(
+                buffer, offset, 1, 9, 8, 0, 0, 0, ext_flags, *[0] * 9
+            )
+        with can.BLFReader(file) as reader:
+            msg = next(iter(reader))
+        self.assertEqual(msg.is_fd, is_fd)
+        self.assertEqual(msg.bitrate_switch, is_fd)
+        self.assertEqual(msg.error_state_indicator, is_fd)
+        self.assertEqual(msg.dlc, dlc)
+
     @parameterized.expand(
         (version, obj_type, payload.size)
         for version in (1, 2)
@@ -1119,6 +1225,7 @@ class TestBlfFileFormat(ReaderWriterTest):
             (blf.CAN_ERROR_EXT, blf.CAN_ERROR_EXT_STRUCT),
             (blf.CAN_FD_MESSAGE, blf.CAN_FD_MSG_STRUCT),
             (blf.CAN_FD_MESSAGE_64, blf.CAN_FD_MSG_64_STRUCT),
+            (blf.CAN_FD_ERROR_64, blf.CAN_FD_ERROR_64_STRUCT),
         )
     )
     def test_minimum_object_payload(self, version, obj_type, payload_size):
@@ -1227,6 +1334,23 @@ class TestBlfFileFormat(ReaderWriterTest):
         self.assertMessagesEqual(actual, [expected] * 2)
         self.assertEqual(actual[0].channel, expected.channel)
 
+    def test_can_fd_error_frame_64(self):
+        expected = can.Message(
+            timestamp=2459565876.494607,
+            is_error_frame=True,
+            arbitration_id=0xAAAAAAA,
+            is_extended_id=True,
+            channel=0x10,
+            dlc=64,
+            is_fd=True,
+            bitrate_switch=True,
+            error_state_indicator=True,
+            data=range(64),
+        )
+        actual = self._read_log_file("test_CanFdErrorFrame64.blf")
+        self.assertMessagesEqual(actual, [expected] * 2)
+        self.assertEqual(actual[0].channel, expected.channel)
+
     def test_timestamp_to_systemtime(self):
         self.assertAlmostEqual(
             1636485425.999,
@@ -1287,6 +1411,24 @@ class TestCanutilsFileFormat(ReaderWriterTest):
             (message,) = reader
         self.assertTrue(message.is_remote_frame)
         self.assertEqual(message.dlc, dlc)
+
+    @parameterized.expand(
+        [
+            ((0.0, 10.0, 20.0, 15.0, 0.0, 5.0), [0.0, 10.0, 20.0, 15.0, 15.0, 5.0]),
+            (
+                (10.0, 20.0, 15.0, 5.0, 0.0, None, 25.0),
+                [10.0, 20.0, 15.0, 5.0, 5.0, 5.0, 25.0],
+            ),
+            ((None, 10.0, None), [0.0, 10.0, 10.0]),
+        ]
+    )
+    def test_timestamps_written_unchanged(self, timestamps, expected):
+        with can.CanutilsLogWriter(self.test_file_name) as writer:
+            for timestamp in timestamps:
+                writer(can.Message(timestamp=timestamp, arbitration_id=0x123))
+
+        with can.CanutilsLogReader(self.test_file_name) as reader:
+            self.assertEqual([msg.timestamp for msg in reader], expected)
 
     def _setup_instance(self):
         super()._setup_instance_helper(
@@ -1561,49 +1703,67 @@ class TestMF4FileFormat(ReaderWriterTest):
 
     @parameterized.expand(
         [
-            ("reported_scalar", "<u4", b"\x00\x00\x00\x01", 4, False),
-            ("little_endian", "<u4", b"\x04\x03\x02\x01", 3, False),
-            ("big_endian", ">u4", b"\x01\x02\x03\x04", 3, False),
-            ("empty_scalar", "<u4", b"\x04\x03\x02\x01", 0, False),
-            ("one_byte_scalar", "u1", b"\xab", 1, False),
-            ("byte_array", "(8,)u1", bytes(range(8)), 4, False),
-            ("fd_array_truncated", "(64,)u1", bytes(range(64)), 12, True),
-            ("fd_array_full", "(64,)u1", bytes(range(64)), 64, True),
+            (f"{frame}_{name}", frame, *case)
+            for frame, (name, *case) in product(
+                ("ErrorFrame", "DataFrame"),
+                [
+                    ("reported_scalar", "<u4", b"\x00\x00\x00\x01", 4, False),
+                    ("little_endian", "<u4", b"\x04\x03\x02\x01", 3, False),
+                    ("big_endian", ">u4", b"\x01\x02\x03\x04", 3, False),
+                    ("empty_scalar", "<u4", b"\x04\x03\x02\x01", 0, False),
+                    ("one_byte_scalar", "u1", b"\xab", 1, False),
+                    ("byte_array", "(8,)u1", bytes(range(8)), 4, False),
+                    ("fd_array_truncated", "(64,)u1", bytes(range(64)), 12, True),
+                    ("fd_array_full", "(64,)u1", bytes(range(64)), 64, True),
+                ],
+            )
         ]
     )
     @unittest.skipIf(asammdf is None, "MF4 is unavailable")
-    def test_error_frame_payload(self, name, storage, payload, length, fd):
+    def test_frame_payload(self, name, frame, storage, payload, length, fd):
+        """
+        Test Scope:
+            MF4Reader with CAN data and error frames whose DataBytes member is
+            stored as a packed scalar or as a byte array.
+        Preconditions:
+            An MF4 file built with asammdf, with one bus event group of the
+            given frame type that holds two frames. The payload of the second
+            frame is the reversed payload of the first.
+        Events:
+            Read all messages with MF4Reader.
+        Evaluate:
+            The data of each message are the first DataLength bytes of its
+            payload in stored byte order, and the timestamp, ID, channel,
+            direction, frame type and FD flags match the stored values.
+        """
         from asammdf.blocks.v4_blocks import SourceInformation
         from asammdf.blocks.v4_constants import FLAG_CG_BUS_EVENT
 
+        template = mf4.ERR_DTYPE if frame == "ErrorFrame" else mf4.STD_DTYPE
         # Build the file with asammdf, since MF4Writer always uses a byte array.
         dtype = mf4.np.dtype(
             [
                 (
                     field,
-                    (
-                        storage
-                        if field == "CAN_ErrorFrame.DataBytes"
-                        else mf4.ERR_DTYPE[field]
-                    ),
+                    (storage if field == f"CAN_{frame}.DataBytes" else template[field]),
                 )
-                for field in mf4.ERR_DTYPE.names
+                for field in template.names
+                if field != f"CAN_{frame}.OriginalTime"
             ]
         )
         samples = mf4.np.zeros(2, dtype=dtype)
         payloads = [payload, payload[::-1]]
         for index, raw in enumerate(payloads):
-            samples["CAN_ErrorFrame.DataBytes"][index] = mf4.np.frombuffer(
+            samples[f"CAN_{frame}.DataBytes"][index] = mf4.np.frombuffer(
                 raw, dtype=mf4.np.dtype(storage)
             )[0]
-        samples["CAN_ErrorFrame.DataLength"] = length
-        samples["CAN_ErrorFrame.ID"] = 0x12345
-        samples["CAN_ErrorFrame.IDE"] = 1
-        samples["CAN_ErrorFrame.BusChannel"] = 2
-        samples["CAN_ErrorFrame.EDL"] = int(fd)
-        samples["CAN_ErrorFrame.BRS"] = int(fd)
-        samples["CAN_ErrorFrame.ESI"] = int(fd)
-        samples["CAN_ErrorFrame.Dir"] = 1
+        samples[f"CAN_{frame}.DataLength"] = length
+        samples[f"CAN_{frame}.ID"] = 0x80012345
+        samples[f"CAN_{frame}.BusChannel"] = 2
+        samples[f"CAN_{frame}.EDL"] = int(fd)
+        samples[f"CAN_{frame}.BRS"] = int(fd)
+        samples[f"CAN_{frame}.ESI"] = int(fd)
+        samples[f"CAN_{frame}.Dir"] = 1
 
         path = Path(self.test_file_name).with_suffix(".mf4")
         self.addCleanup(path.unlink, missing_ok=True)
@@ -1612,7 +1772,7 @@ class TestMF4FileFormat(ReaderWriterTest):
             mdf.header.start_time = start
             mdf.append(
                 asammdf.Signal(
-                    name="CAN_ErrorFrame",
+                    name=f"CAN_{frame}",
                     samples=samples,
                     timestamps=mf4.np.array([1.5, 2.5]),
                     source=SourceInformation(
@@ -1633,7 +1793,7 @@ class TestMF4FileFormat(ReaderWriterTest):
             self.assertEqual(msg.timestamp, start.timestamp() + 1.5 + index)
             self.assertEqual(msg.arbitration_id, 0x12345)
             self.assertEqual(msg.channel, 1)
-            self.assertTrue(msg.is_error_frame)
+            self.assertEqual(msg.is_error_frame, frame == "ErrorFrame")
             self.assertTrue(msg.is_extended_id)
             self.assertFalse(msg.is_rx)
             self.assertEqual(msg.is_fd, fd)
@@ -1721,6 +1881,273 @@ class TestMF4FileFormat(ReaderWriterTest):
                 mdf.get("CAN_RemoteFrame.BusChannel").samples.tolist(), [3]
             )
 
+    def test_writer_extended_id_bit_31(self):
+        """
+        Test Scope:
+            The ID and IDE members that MF4Writer writes.
+        Preconditions:
+            A data frame, an error frame and a remote frame, each once with the
+            standard ID 0x123 and once with the extended ID 0x1ABCDE.
+        Events:
+            Write the messages with MF4Writer and read the file with asammdf.
+        Evaluate:
+            In each channel group, the ID of the extended frame has bit 31 set
+            and the ID of the standard frame has not; IDE is 0 for the standard
+            and 1 for the extended frame. IDE is a 1-bit member of the frame
+            structure on bit 31 of the little-endian ID.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        kinds = ({}, {"is_error_frame": True}, {"is_remote_frame": True})
+        with can.MF4Writer(path) as writer:
+            for kind in kinds:
+                for arbitration_id, is_extended_id in (
+                    (0x123, False),
+                    (0x1ABCDE, True),
+                ):
+                    writer(
+                        can.Message(
+                            arbitration_id=arbitration_id,
+                            is_extended_id=is_extended_id,
+                            **kind,
+                        )
+                    )
+
+        with asammdf.MDF(path) as mdf:
+            for name in ("CAN_DataFrame", "CAN_ErrorFrame", "CAN_RemoteFrame"):
+                self.assertEqual(
+                    mdf.get(f"{name}.ID").samples.tolist(), [0x123, 0x801ABCDE]
+                )
+                self.assertEqual(mdf.get(f"{name}.IDE").samples.tolist(), [0, 1])
+                ((group, id_index),) = mdf.whereis(f"{name}.ID")
+                ((_, ide_index),) = mdf.whereis(f"{name}.IDE")
+                id_ch, ide_ch = (
+                    mdf.groups[group].channels[i] for i in (id_index, ide_index)
+                )
+                self.assertEqual(
+                    (ide_ch.byte_offset, ide_ch.bit_offset, ide_ch.bit_count),
+                    (id_ch.byte_offset + 3, 7, 1),
+                )
+                self.assertIn(f"{name}.IDE", mdf.get(name).samples.dtype.names)
+
+    @parameterized.expand(
+        [
+            ("without_ide", False, [0x123, 0x801ABCDE]),
+            ("ide_byte", True, [0x123, 0x1ABCDE]),
+        ]
+    )
+    def test_reader_extended_id(self, _name, ide, can_ids):
+        """
+        Test Scope:
+            MF4Reader with bus events that have no IDE member, and with bus
+            events that have IDE as a separate byte.
+        Preconditions:
+            An MF4 file built with asammdf, with a data frame, an error frame
+            and a remote frame group. Without IDE member, each group holds the
+            ID 0x123 and the ID 0x801ABCDE (0x1ABCDE with bit 31 set). With an
+            IDE byte, each group holds the ID 0x123 with IDE 0 and the ID
+            0x1ABCDE with IDE 1, both without bit 31.
+        Events:
+            Read the file with MF4Reader.
+        Evaluate:
+            In each group, the first message has the standard ID 0x123 and the
+            second the extended ID 0x1ABCDE.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        source = asammdf.blocks.v4_blocks.SourceInformation(
+            source_type=asammdf.Source.SOURCE_BUS,
+            bus_type=asammdf.Source.BUS_TYPE_CAN,
+        )
+        with asammdf.MDF(version="4.10") as mdf:
+            for index, (name, full_dtype) in enumerate(
+                (
+                    ("CAN_DataFrame", mf4.STD_DTYPE),
+                    ("CAN_ErrorFrame", mf4.ERR_DTYPE),
+                    ("CAN_RemoteFrame", mf4.RTR_DTYPE),
+                )
+            ):
+                dtype = mf4.np.dtype(
+                    [(field, full_dtype[field]) for field in full_dtype.names]
+                    + ([(f"{name}.IDE", "<u1")] if ide else [])
+                )
+                samples = mf4.np.zeros(2, dtype=dtype)
+                samples[f"{name}.ID"] = can_ids
+                if ide:
+                    samples[f"{name}.IDE"] = [0, 1]
+                mdf.append(
+                    asammdf.Signal(
+                        name=name,
+                        samples=samples,
+                        timestamps=mf4.np.array([index, index + 0.5]),
+                        source=source,
+                    )
+                )
+            for group in mdf.groups:
+                group.channel_group.flags |= (
+                    asammdf.blocks.v4_constants.FLAG_CG_BUS_EVENT
+                )
+            mdf.save(path, overwrite=True)
+
+        with can.MF4Reader(path) as reader:
+            ids = [(msg.arbitration_id, msg.is_extended_id) for msg in reader]
+
+        self.assertEqual(ids, [(0x123, False), (0x1ABCDE, True)] * 3)
+
+    def test_reader_error_frame_without_id(self):
+        """
+        Test Scope:
+            MF4Reader with error frames that have no ID member.
+        Preconditions:
+            An MF4 file built with asammdf, with one error frame group without
+            ID and IDE members that holds one frame.
+        Events:
+            Read the file with MF4Reader.
+        Evaluate:
+            The reader returns one error frame with the arbitration ID 0.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        dtype = mf4.np.dtype(
+            [
+                (field, mf4.ERR_DTYPE[field])
+                for field in mf4.ERR_DTYPE.names
+                if field != "CAN_ErrorFrame.ID"
+            ]
+        )
+        with asammdf.MDF(version="4.10") as mdf:
+            mdf.append(
+                asammdf.Signal(
+                    name="CAN_ErrorFrame",
+                    samples=mf4.np.zeros(1, dtype=dtype),
+                    timestamps=mf4.np.array([0.0]),
+                    source=asammdf.blocks.v4_blocks.SourceInformation(
+                        source_type=asammdf.Source.SOURCE_BUS,
+                        bus_type=asammdf.Source.BUS_TYPE_CAN,
+                    ),
+                )
+            )
+            mdf.groups[
+                0
+            ].channel_group.flags |= asammdf.blocks.v4_constants.FLAG_CG_BUS_EVENT
+            mdf.save(path, overwrite=True)
+
+        with can.MF4Reader(path) as reader:
+            frames = [(msg.is_error_frame, msg.arbitration_id) for msg in reader]
+
+        self.assertEqual(frames, [(True, 0)])
+
+    def test_writer_timestamps(self):
+        """
+        Test Scope:
+            Time stamps that MF4Writer writes and MF4Reader reads back.
+        Preconditions:
+            A data frame timestamp before the writer is created, whose
+            sub-microsecond part rounds up.
+        Events:
+            Write data frames 0 s, 2 s and 1 s after that timestamp, then error
+            frames 1.5 s and 1 s and a remote frame -1 s after it. Read the
+            file with asammdf and with MF4Reader.
+        Evaluate:
+            The start time of the file is the first timestamp, and no master
+            time stamp is before it. The master time stamps are 0 s, 2 s and
+            2 s for the data frames, 1.5 s for both error frames and 0 s for
+            the remote frame. The OriginalTime members have the unit s.
+            MF4Reader returns the messages in the order of the master time
+            stamps, with their written timestamps.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        start = 1_700_000_000.0000007
+        messages = [can.Message(timestamp=start + offset) for offset in (0, 2, 1)]
+        for offset in (1.5, 1):
+            messages.append(can.Message(timestamp=start + offset, is_error_frame=True))
+        messages.append(can.Message(timestamp=start - 1, is_remote_frame=True))
+        with can.MF4Writer(path) as writer:
+            for msg in messages:
+                writer(msg)
+
+        with asammdf.MDF(path) as mdf:
+            self.assertAlmostEqual(mdf.header.start_time.timestamp(), start, delta=1e-6)
+            for name, expected in (
+                ("CAN_DataFrame", (0, 2, 2)),
+                ("CAN_ErrorFrame", (1.5, 1.5)),
+                ("CAN_RemoteFrame", (0,)),
+            ):
+                self.assertEqual(mdf.get(f"{name}.OriginalTime").unit, "s")
+                offsets = mdf.get(f"{name}.ID").timestamps.tolist()
+                self.assertGreaterEqual(min(offsets), 0.0)
+                for exp, actual in zip(expected, offsets, strict=True):
+                    self.assertAlmostEqual(exp, actual, delta=1e-6)
+
+        with can.MF4Reader(path) as reader:
+            timestamps = [msg.timestamp for msg in reader]
+        # The remote frame comes first: its master time stamp is the start time,
+        # while the first data frame is the sub-microsecond part after it
+        for expected, actual in zip((-1, 0, 1.5, 1, 2, 1), timestamps, strict=True):
+            self.assertAlmostEqual(start + expected, actual, delta=1e-6)
+
+    def test_reader_original_time(self):
+        """
+        Test Scope:
+            MF4Reader with bus events that have an OriginalTime member.
+        Preconditions:
+            An MF4 file built with asammdf, whose OriginalTime values are out of
+            order with the master time stamps: a data frame group with master
+            time stamps 0 s and 1 s and OriginalTime 0 s and 5 s, an error frame
+            group with master time stamp 2 s and OriginalTime -1 s, and a remote
+            frame group with master time stamp 3 s and OriginalTime -2 s.
+        Events:
+            Read the file with MF4Reader.
+        Evaluate:
+            The messages come in the order of the master time stamps, and each
+            timestamp is the start time of the file plus OriginalTime.
+        """
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        std_samples = mf4.np.zeros(2, dtype=mf4.STD_DTYPE)
+        std_samples["CAN_DataFrame.OriginalTime"] = [0.0, 5.0]
+        err_samples = mf4.np.zeros(1, dtype=mf4.ERR_DTYPE)
+        err_samples["CAN_ErrorFrame.OriginalTime"] = [-1.0]
+        rtr_samples = mf4.np.zeros(1, dtype=mf4.RTR_DTYPE)
+        rtr_samples["CAN_RemoteFrame.OriginalTime"] = [-2.0]
+
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        source = asammdf.blocks.v4_blocks.SourceInformation(
+            source_type=asammdf.Source.SOURCE_BUS,
+            bus_type=asammdf.Source.BUS_TYPE_CAN,
+        )
+        with asammdf.MDF(version="4.10") as mdf:
+            mdf.header.start_time = start
+            for name, samples, timestamps in (
+                ("CAN_DataFrame", std_samples, [0.0, 1.0]),
+                ("CAN_ErrorFrame", err_samples, [2.0]),
+                ("CAN_RemoteFrame", rtr_samples, [3.0]),
+            ):
+                mdf.append(
+                    asammdf.Signal(
+                        name=name,
+                        samples=samples,
+                        timestamps=mf4.np.array(timestamps),
+                        source=source,
+                    )
+                )
+            for group in mdf.groups:
+                group.channel_group.flags |= (
+                    asammdf.blocks.v4_constants.FLAG_CG_BUS_EVENT
+                )
+            mdf.save(path, overwrite=True)
+
+        with can.MF4Reader(path) as reader:
+            timestamps = [msg.timestamp - start.timestamp() for msg in reader]
+
+        self.assertEqual(timestamps, [0.0, 5.0, -1.0, -2.0])
+
     def _setup_instance(self):
         super()._setup_instance_helper(
             can.MF4Writer,
@@ -1804,6 +2231,18 @@ class TestPrinter(unittest.TestCase):
                 for message in self.messages:
                     printer(message)
 
+    def test_uses_current_stdout(self):
+        previous_stdout = sys.stdout
+        buffer = StringIO()
+        with patch.object(sys, "stdout", buffer):
+            printer = can.Printer()
+            self.assertIs(printer.file, buffer)
+            printer(can.Message(arbitration_id=0x123, data=b"\x01"))
+            printer.stop()
+        self.assertFalse(previous_stdout.closed)
+        self.assertFalse(buffer.closed)
+        self.assertIn("ID: 00000123", buffer.getvalue())
+
 
 class TestTrcFileFormatBase(ReaderWriterTest):
     """
@@ -1814,13 +2253,15 @@ class TestTrcFileFormatBase(ReaderWriterTest):
         case itself by a *del* statement in at the end of the file.
     """
 
+    supports_fd = True
+
     def _setup_instance(self):
         super()._setup_instance_helper(
             can.TRCWriter,
             can.TRCReader,
-            check_remote_frames=False,
+            check_remote_frames=True,
             check_error_frames=False,
-            check_fd=False,
+            check_fd=self.supports_fd,
             check_comments=False,
             preserves_channel=False,
             allowed_timestamp_delta=0.001,
@@ -1835,6 +2276,31 @@ class TestTrcFileFormatBase(ReaderWriterTest):
 
 class TestTrcFileFormatGen(TestTrcFileFormatBase):
     """Generic tests for can.TRCWriter and can.TRCReader with different file versions"""
+
+    def test_fd_and_remote_frame_types(self):
+        messages = [
+            can.Message(is_fd=True, data=bytes(12)),
+            can.Message(is_fd=True, bitrate_switch=True, data=bytes(64)),
+            can.Message(
+                is_fd=True,
+                bitrate_switch=True,
+                error_state_indicator=True,
+                data=bytes(8),
+            ),
+            can.Message(is_fd=True, error_state_indicator=True, data=bytes(8)),
+            can.Message(is_remote_frame=True, dlc=4),
+        ]
+        with can.TRCWriter(self.test_file_name) as writer:
+            for msg in messages:
+                writer.on_message_received(msg)
+
+        with open(self.test_file_name, encoding="utf-8") as file:
+            rows = [line.split() for line in file if not line.startswith(";")]
+        self.assertEqual([row[2] for row in rows], ["FD", "FB", "BI", "FE", "RR"])
+        # CAN FD rows hold the data length code, not the number of bytes
+        self.assertEqual([row[7] for row in rows], ["9", "15", "8", "8", "4"])
+        # a remote frame row has no data column
+        self.assertEqual(len(rows[-1]), 8)
 
     def test_can_message(self):
         start_time = 1506809173.191  # 30.09.2017 22:06:13.191.000 as timestamp
@@ -1942,6 +2408,27 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
 
     @parameterized.expand(
         [
+            ("FD", False, False),
+            ("FB", True, False),
+            ("FE", False, True),
+            ("BI", True, True),
+        ]
+    )
+    def test_v2_fd_flags(self, type_, brs, esi):
+        trace = StringIO(
+            ";$FILEVERSION=2.1\n"
+            ";$STARTTIME=44548.0\n"
+            ";$COLUMNS=N,O,T,B,I,d,R,L,D\n"
+            f"1 0.000 {type_} 1 0123 Rx - 8 00 01 02 03 04 05 06 07\n"
+        )
+        with can.TRCReader(trace) as reader:
+            (msg,) = list(reader)
+        self.assertTrue(msg.is_fd)
+        self.assertEqual(msg.bitrate_switch, brs)
+        self.assertEqual(msg.error_state_indicator, esi)
+
+    @parameterized.expand(
+        [
             ("2.0", "l", "FD 0123 Rx 12", 12),
             ("2.0", "L", "FB 0123 Rx 9", 12),
             ("2.1", "l", "FE 0123 Rx 64", 64),
@@ -2005,6 +2492,8 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
 class TestTrcFileFormatV1_0(TestTrcFileFormatBase):
     """Tests can.TRCWriter and can.TRCReader with file version 1.0"""
 
+    supports_fd = False
+
     @staticmethod
     def Writer(filename):
         writer = can.TRCWriter(filename)
@@ -2014,6 +2503,13 @@ class TestTrcFileFormatV1_0(TestTrcFileFormatBase):
     def _setup_instance(self):
         super()._setup_instance()
         self.writer_constructor = TestTrcFileFormatV1_0.Writer
+
+    def test_fd_frames_are_skipped(self):
+        with self.Writer(self.test_file_name) as writer:
+            writer(can.Message(is_fd=True, data=bytes(12)))
+            writer(can.Message(data=[1]))
+        with can.TRCReader(self.test_file_name) as reader:
+            self.assertEqual([bytes(msg.data) for msg in reader], [b"\x01"])
 
 
 # this excludes the base class from being executed as a test case itself

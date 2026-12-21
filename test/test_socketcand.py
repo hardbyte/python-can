@@ -71,6 +71,28 @@ class TestConvertCanMessageToAsciiMessage(unittest.TestCase):
         with self.assertRaises(can.CanOperationError):
             socketcand.convert_can_message_to_ascii_message(msg)
 
+    def test_error_frame_is_refused(self):
+        # "< send >" has no error flag, the error class would go out as the
+        # identifier of a normal data frame
+        msg = can.Message(
+            arbitration_id=0x20000004, is_error_frame=True, data=[0, 0x10]
+        )
+        with self.assertRaises(can.CanOperationError):
+            socketcand.convert_can_message_to_ascii_message(msg)
+
+    def test_fd_frame_is_refused(self):
+        # "< send >" has no CAN FD flags and socketcand rejects more than 8 bytes
+        for length in (8, 12, 64):
+            with self.subTest(length=length):
+                msg = can.Message(
+                    arbitration_id=0x123,
+                    is_extended_id=False,
+                    is_fd=True,
+                    data=bytes(range(length)),
+                )
+                with self.assertRaises(can.CanOperationError):
+                    socketcand.convert_can_message_to_ascii_message(msg)
+
 
 class TestHandshake(unittest.TestCase):
     """The server replies arrive on a TCP stream, so a read can hold part
