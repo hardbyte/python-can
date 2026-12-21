@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+import time
 import unittest
 import warnings
 
@@ -281,6 +282,25 @@ class TestChannel2Int(unittest.TestCase):
         self.assertEqual(42, channel2int("42"))
         self.assertEqual(None, channel2int("can"))
         self.assertEqual(None, channel2int("can0a"))
+
+    def test_channel2int_long_non_matching_channel(self) -> None:
+        for channel in ("0" * 100_000 + "x",):
+            with self.subTest(length=len(channel)):
+                start = time.perf_counter()
+                self.assertIsNone(channel2int(channel))
+
+                # A correct implementation returns in microseconds, so this
+                # bound leaves a margin of roughly 20,000x or more.
+                self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_channel2int_newline(self) -> None:
+        self.assertEqual(0, channel2int("can0\n"))
+        self.assertIsNone(channel2int("a\n12"))
+        self.assertIsNone(channel2int("\n12"))
+
+    def test_channel2int_unicode_digits(self) -> None:
+        self.assertIsNone(channel2int("a²"))
+        self.assertEqual(12, channel2int("１２"))  # noqa: RUF001
 
 
 class TestCheckAdjustTimingClock(unittest.TestCase):

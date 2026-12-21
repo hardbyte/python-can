@@ -344,9 +344,18 @@ def channel2int(channel: typechecking.Channel | None) -> int | None:
     if isinstance(channel, int):
         return channel
     if isinstance(channel, str):
-        match = re.match(r".*?(\d+)$", channel)
-        if match:
-            return int(match.group(1))
+        # Ignore one trailing newline; reject a name with a newline anywhere else.
+        newline = channel.find("\n")
+        if newline != -1:
+            if newline != len(channel) - 1:
+                return None
+            channel = channel[:-1]
+        # ``isdigit()`` would also accept characters like "²" that ``int()`` rejects.
+        index = len(channel)
+        while index and channel[index - 1].isdecimal():
+            index -= 1
+        if index < len(channel):
+            return int(channel[index:])
     return None
 
 
