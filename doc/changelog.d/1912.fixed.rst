@@ -1,1 +1,0 @@
-Call ``Listener.on_error()`` and set ``Notifier.exception`` for exceptions raised by synchronous listeners and coroutine callbacks when ``can.Notifier`` runs with an asyncio event loop.

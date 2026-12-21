@@ -797,9 +797,12 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         except OSError as error:
             log.error("Could not enable nanosecond timestamping (%s)", error)
 
-        # Create epoll instance and register socket for read and write events
-        self._epoll = select.epoll()
-        self._epoll.register(self.socket.fileno(), select.EPOLLIN | select.EPOLLOUT)
+        # Use one epoll instance per direction, so that waiting for one event
+        # does not return early because the socket is ready for the other one
+        self._rx_epoll = select.epoll()
+        self._rx_epoll.register(self.socket.fileno(), select.EPOLLIN)
+        self._tx_epoll = select.epoll()
+        self._tx_epoll.register(self.socket.fileno(), select.EPOLLOUT)
 
         kwargs.update(
             {
@@ -828,9 +831,10 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         for channel, bcm_socket in self._bcm_sockets.items():
             log.debug("Closing bcm socket for channel %s", channel)
             bcm_socket.close()
-        if not self._epoll.closed:
-            self._epoll.unregister(self.socket.fileno())
-            self._epoll.close()
+        for epoll in (self._rx_epoll, self._tx_epoll):
+            if not epoll.closed:
+                epoll.unregister(self.socket.fileno())
+                epoll.close()
         log.debug("Closing raw can socket")
         self.socket.close()
 
@@ -839,8 +843,10 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
             # get all sockets that are ready (can be a list with a single value
             # being self.socket or an empty list if self.socket is not ready)
             epoll_timeout = timeout if timeout is not None else -1
-            events = self._epoll.poll(epoll_timeout)
-            ready_receive_sockets = any(event & select.EPOLLIN for _, event in events)
+            events = self._rx_epoll.poll(epoll_timeout)
+            # any event, including EPOLLERR (e.g. the interface went down),
+            # means that reading does not block and raises a pending error
+            ready_receive_sockets = bool(events)
         except OSError as error:
             # something bad happened (e.g. the interface went down)
             raise can.CanOperationError(
@@ -882,7 +888,7 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
 
         while time_left >= 0:
             # Wait for write availability
-            events = self._epoll.poll(time_left)
+            events = self._tx_epoll.poll(time_left)
             ready = any(event & select.EPOLLOUT for _, event in events)
             if not ready:
                 # Timeout

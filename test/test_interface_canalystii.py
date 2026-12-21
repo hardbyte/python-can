@@ -100,6 +100,18 @@ class CanalystIITest(unittest.TestCase):
             self.assertEqual(message.data, bytearray(driver_message.data))
             self.assertEqual(8, driver_message.data_len)
 
+    def test_shutdown_twice(self):
+        """``shutdown()`` may be called multiple times, as documented in BusABC."""
+        with create_mock_device() as mock_device:
+            instance = mock_device.return_value
+            bus = CANalystIIBus(bitrate=1000000)
+
+            bus.shutdown()
+            bus.shutdown()
+
+            instance.stop.assert_has_calls([call(0), call(1)])
+            self.assertEqual(instance.stop.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

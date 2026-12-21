@@ -128,11 +128,10 @@ class CanutilsLogReader(TextIOMessageReader):
 
 class CanutilsLogWriter(TextIOMessageWriter):
     """Logs CAN data to an ASCII log file (.log).
-    This class is is compatible with "candump -L".
+    This class is compatible with "candump -L".
 
-    If a message has a timestamp smaller than the previous one (or 0 or None),
-    it gets assigned the timestamp that was written for the last message.
-    It the first message does not have a timestamp, it is set to zero.
+    A message without a timestamp (0 or None) gets the timestamp written for
+    the previous message, or zero if it is the first message.
     """
 
     def __init__(
@@ -157,15 +156,11 @@ class CanutilsLogWriter(TextIOMessageWriter):
         self.last_timestamp: float | None = None
 
     def on_message_received(self, msg: Message) -> None:
-        # this is the case for the very first message:
-        if self.last_timestamp is None:
-            self.last_timestamp = msg.timestamp or 0.0
-
-        # figure out the correct timestamp
-        if msg.timestamp is None or msg.timestamp < self.last_timestamp:
-            timestamp = self.last_timestamp
-        else:
-            timestamp = msg.timestamp
+        if msg.timestamp:
+            self.last_timestamp = msg.timestamp
+        elif self.last_timestamp is None:
+            self.last_timestamp = 0.0
+        timestamp = self.last_timestamp
 
         channel = msg.channel if msg.channel is not None else self.channel
         if isinstance(channel, int) or (isinstance(channel, str) and channel.isdigit()):

@@ -5,6 +5,7 @@ Tests for CANtact interfaces
 """
 
 import unittest
+from unittest.mock import patch
 
 import can
 from can.interfaces import cantact
@@ -78,6 +79,34 @@ class CantactTest(unittest.TestCase):
         frame = bus.recv(timeout=0.0)
         cantact.MockInterface.recv.assert_called()
         self.assertIsNone(frame)
+
+    def test_recv_timeout_none(self):
+        """
+        Test Scope:
+            recv() keeps waiting for timeout=None and float("inf").
+        Preconditions:
+            A mocked CANtact device whose recv() rejects timeouts outside the
+            u64 range like the cantact driver, returns no frame on the first
+            call and a frame on the second.
+        Events:
+            Call recv() with timeout=None and with timeout=float("inf").
+        Evaluate:
+            The message from the driver is returned.
+        """
+        bus = can.Bus(channel=0, interface="cantact", _testing=True)
+
+        def u64_recv(timeout_ms: int):
+            if not 0 <= timeout_ms < 2**64:
+                raise OverflowError("can't convert to u64")
+            return next(frames)
+
+        for timeout in (None, float("inf")):
+            with self.subTest(timeout=timeout):
+                frames = iter([None, cantact.mock_recv(1)])
+                with patch.object(bus.interface, "recv", side_effect=u64_recv):
+                    msg = bus.recv(timeout=timeout)
+                self.assertEqual(msg.arbitration_id, 0x123)
+        bus.shutdown()
 
     def test_listen_only(self):
         """
@@ -159,3 +188,23 @@ class CantactTest(unittest.TestCase):
         bus = can.Bus(channel=0, interface="cantact", _testing=True)
         bus.shutdown()
         cantact.MockInterface.stop.assert_called()
+
+    def test_detected_configs_can_open_a_bus(self):
+        """
+        Test Scope:
+            The configurations returned by detect_available_configs().
+        Preconditions:
+            A mocked cantact module that reports two channels.
+        Events:
+            Detect the available configs and create a bus from each of them.
+        Evaluate:
+            Every detected config opens a bus.
+        """
+        with patch.object(cantact, "cantact") as module:
+            module.Interface.return_value.channel_count.return_value = 2
+            configs = can.detect_available_configs(interfaces="cantact")
+        self.assertEqual(len(configs), 2)
+        for config in configs:
+            bus = can.Bus(**config, _testing=True)
+            self.assertIsInstance(bus, cantact.CantactBus)
+            bus.shutdown()

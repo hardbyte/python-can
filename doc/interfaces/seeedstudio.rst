@@ -95,6 +95,8 @@ CAN_FILTERS
 
   If one filter is provided, it will be used by the high-performance 
   hardware filter. If zero or more than one filter is provided, 
-  software-based filtering will be used.
+  software-based filtering will be used. The ``extended`` key cannot be passed
+  to the hardware filter, so a filter with this key is also checked in software.
+  :meth:`~can.BusABC.set_filters` applies new filters the same way.
 
 

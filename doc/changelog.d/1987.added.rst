@@ -1,1 +1,0 @@
-Added `python-can-coe <https://c0d3.sh/smarthome/python-can-coe>`_ interface plugin to the documentation.

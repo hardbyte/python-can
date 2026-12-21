@@ -86,6 +86,12 @@ class ListenerTest(BusTest):
         notifier.remove_listener(a_listener)
         self.assertNotIn(a_listener, notifier.listeners)
 
+    def testRemoveUnknownListenerFromNotifier(self):
+        notifier = can.Notifier(self.bus, [], 0.1)
+        notifier.stop()
+        with self.assertRaises(ValueError):
+            notifier.remove_listener(can.Printer())
+
     def testPlayerTypeResolution(self):
         def test_filetype_to_instance(extension, klass):
             print(f"testing: {extension}")

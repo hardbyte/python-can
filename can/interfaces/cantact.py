@@ -3,6 +3,7 @@ Interface for CANtact devices from Linklayer Labs
 """
 
 import logging
+import math
 import time
 from collections.abc import Sequence
 from typing import Any
@@ -48,7 +49,7 @@ class CantactBus(BusABC):
 
         channels: list[AutoDetectedConfig] = []
         for i in range(interface.channel_count()):
-            channels.append({"interface": "cantact", "channel": f"ch:{i}"})
+            channels.append({"interface": "cantact", "channel": i})
         return channels
 
     @deprecated_args_alias(
@@ -148,14 +149,18 @@ class CantactBus(BusABC):
         )
 
     def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
-        if timeout is None:
-            timeout = 2**64 - 1
-
-        with error_check("Cannot receive message"):
-            frame = self.interface.recv(int(timeout * 1000))
-        if frame is None:
-            # timeout occurred
-            return None, False
+        # cantact takes the timeout as u64 milliseconds and holds the GIL while
+        # it waits, so wait in steps of at most 200 ms until the timeout expires.
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with error_check("Cannot receive message"):
+                left = 0.2 if deadline is None else deadline - time.monotonic()
+                frame = self.interface.recv(math.ceil(min(max(left, 0), 0.2) * 1000))
+            if frame is not None:
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                # timeout occurred
+                return None, False
 
         msg = Message(
             arbitration_id=frame["id"],

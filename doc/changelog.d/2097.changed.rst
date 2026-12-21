@@ -1,1 +1,0 @@
-Improved performance of the ``socketcan`` receive path: ``capture_message`` now uses roughly a third less CPU per frame.

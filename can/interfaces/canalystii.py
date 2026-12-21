@@ -212,7 +212,10 @@ class CANalystIIBus(BusABC):
                 self.device.flush_tx_buffer(ch, float("infinity"))
 
     def shutdown(self) -> None:
+        already_shutdown = self._is_shutdown
         super().shutdown()
+        if already_shutdown:
+            return
         for channel in self.channels:
             self.device.stop(channel)
         self.device = None

@@ -5,6 +5,231 @@ Changelog
 
 .. towncrier release notes start
 
+Version `v4.7.0 <https://github.com/hardbyte/python-can/tree/v4.7.0>`_ - 2026-12-19
+-----------------------------------------------------------------------------------
+
+Removed
+~~~~~~~
+
+- Python 3.9 and 3.10 are no longer supported; python-can now requires Python 3.11 or newer. (:issue:`1996`, :issue:`2128`)
+- ``can.broadcastmanager``: removed the ``event`` attribute of ``ThreadBasedCyclicSendTask``, which is always ``None`` on supported Python versions. (:issue:`2186`)
+- ``can.player``: removed the unused ``--file_name/-f`` argument. (:issue:`1815`, :issue:`1986`)
+- ``seeedstudio``: removed the ignored ``timeout`` parameter of ``SeeedBus.init_frame()`` and ``SeeedBus.status_frame()``. (:issue:`2042`)
+- Packaging: removed the ``pywin32`` extra; ``usb2can`` users install ``python-can[usb2can]`` instead. (:issue:`2186`)
+
+
+Deprecated
+~~~~~~~~~~
+
+- The interface-specific listen-only options are deprecated in favour of the new ``listen_only`` argument and keep working until v5.0.0: ``monitor`` of ``cantact``, ``driver_mode`` of ``kvaser``, the ``"silent"`` and ``"loopback_and_silent"`` operation modes of ``seeedstudio``, the ``state`` argument and setting ``bus.state`` on ``pcan`` and ``systec``, and ``--active``/``--passive`` of ``can.logger``. Passing one of them together with a contradicting ``listen_only`` raises :class:`ValueError`. (:issue:`2149`)
+
+
+Added
+~~~~~
+
+- ``can.Bus`` and ``can.BusABC``: added the ``listen_only`` argument and the :attr:`can.BusABC.listen_only` property to open a bus in listen-only mode with every interface that supports it. ``listen_only=True`` raises :class:`~can.exceptions.CanInterfaceNotImplementedError` on interfaces without support, including third-party plugins whose constructor does not declare ``listen_only``. (:issue:`2149`)
+- ``can.BitTiming``: added :class:`~can.BitTimingLimits` to describe the bit timing registers of a controller; ``from_sample_point()`` and ``iterate_from_sample_point()`` accept it and find timings beyond the ISO 11898-1 minimum ranges instead of raising :class:`ValueError`. (:issue:`2165`)
+- ``can.BusLoadListener``: new listener that measures the bus load over a sliding time window, together with ``can.bus_load.frame_bit_length()`` and ``can.bus_load.frame_duration()`` to estimate the length of CAN and CAN FD frames on the bus. (:issue:`972`, :issue:`1895`, :issue:`2180`)
+- CLI scripts:
+
+  - ``can.logger`` and ``can.viewer``: added ``--listen-only``/``--no-listen-only``. (:issue:`2149`)
+  - ``can.player``: added ``--loop/-l`` to replay a log file several times or endlessly. (:issue:`1815`, :issue:`1986`)
+  - ``can.viewer``: added ``--separate-dlc`` to show messages that share an ID but differ in payload length in separate rows with their own receive statistics. (:issue:`1737`, :issue:`2170`)
+
+- ASC files:
+
+  - ``ASCWriter``: added the ``timestamps_format`` parameter to write ``"absolute"`` (default) or ``"relative"`` timestamps. (:issue:`2022`, :issue:`2032`)
+  - ``ASCReader`` and ``ASCWriter``: added the ``tz`` parameter to set the timezone of absolute timestamps; the default ``None`` keeps using local time including daylight saving time. (:issue:`2035`, :issue:`2219`)
+
+- MF4 files:
+
+  - Added the ``channel`` parameter to :class:`~can.MF4Writer`, the 1-based ``BusChannel`` written for messages without a channel (default ``1``). (:issue:`2164`, :issue:`2166`)
+  - :class:`~can.MF4Writer` stores the timestamp of each message unchanged in the ``OriginalTime`` member of the bus event, and :class:`~can.MF4Reader` takes the message timestamps from that member when a file has it, so timestamps that had to be raised in the file read back unchanged. (:issue:`2225`)
+
+- TRC files: :class:`~can.TRCWriter` writes remote frames and, in TRC 2.x files, CAN FD frames instead of dropping them. (:issue:`2204`, :issue:`2205`)
+- ``seeedstudio``: a single filter passed in ``can_filters`` or to :meth:`~can.BusABC.set_filters` is applied by the hardware filter; other filters, and a filter with the ``extended`` key, are checked in software. (:issue:`1995`, :issue:`1999`, :issue:`2221`)
+- ``socketcan``: the ``OSError`` raised when binding a socket fails names the channel. (:issue:`2104`, :issue:`2184`)
+- ``vector``: added VN1670, VN5620A, VN5631 and VN5632 to ``XL_HardwareType``. (:issue:`2131`)
+- Documentation:
+
+  - Added the :ref:`filtering_guide` page, which explains how CAN filters match, with worked examples. (:issue:`2196`)
+  - Added the third-party interface plugins python-can-coe, RP1210, python-can-damiao, python-can-hub, python-can-cansub and python-can-flexible-serial to the :doc:`plugin list <plugin-interface>`; all except python-can-coe can be installed with a python-can extra (``rp1210``, ``damiao``, ``canhub``, ``cansub``, ``flexible-serial``). (:issue:`1987`, :issue:`2014`, :issue:`2082`, :issue:`2087`, :issue:`2158`)
+
+
+Changed
+~~~~~~~
+
+- ``can.Bus`` and ``can.BusABC``:
+
+  - ``send()`` raises :class:`~can.exceptions.CanOperationError` on a bus in listen-only mode, also when the mode was set with a deprecated interface-specific option. (:issue:`2149`)
+  - ``listen_only=True`` raises :class:`~can.exceptions.CanInitializationError` when the mode cannot be applied (``vector`` or ``kvaser`` channels without init access that are not already silent, ``kvaser`` controllers without silent mode, PCAN-LAN devices) instead of opening the bus in normal mode. On ``vector``, an explicit ``listen_only=False`` now requests init access and sets normal mode. (:issue:`2149`)
+  - ``send_periodic()`` raises :class:`TypeError` if ``msgs`` is neither a message nor a sequence of messages. (:issue:`2126`)
+
+- ``can.BitTiming`` and ``can.BitTimingFd``:
+
+  - Timings are always checked for a valid basic structure, and out-of-range BTR register values are refused; ``strict=True`` checks the minimum configuration ranges of ISO 11898-1. (:issue:`2147`)
+  - ``can.BitTimingFd(..., strict=True)`` raises :class:`ValueError` if the data phase SJW is too small to correct the phase error the bit rate switch can cause; ``from_sample_point()``, ``iterate_from_sample_point()`` and ``recreate_with_f_clock()`` no longer return such timings. (:issue:`2216`)
+  - ``from_sample_point()`` prefers the most accurate bit rate; ``BitTimingFd.from_sample_point()`` prefers a shared prescaler only among timings whose sample points are within 1 percentage point of the best ones. (:issue:`2147`, :issue:`2216`)
+
+- ``can.Notifier``:
+
+  - ``Notifier.listeners`` is a set instead of a list: use ``add_listener()`` and ``remove_listener()`` instead of list methods; a listener added twice is called once, and the call order is no longer the insertion order. (:issue:`2066`, :issue:`2207`)
+  - An exception raised by a listener or its coroutine is passed only to that listener's ``on_error()``; the message is still delivered to the other listeners. If ``on_error()`` does not handle it, the notifier logs it, removes the listener and calls its ``stop()`` instead of stopping the receive thread. A listener that relied on another listener's ``on_error()`` to keep receiving messages must implement ``on_error()`` itself. (:issue:`2183`)
+
+- CLI scripts: the start and stop times printed by ``can.logger``, ``can.player`` and ``can.bridge`` are in UTC instead of local time. (:issue:`2126`)
+- ``can.SizedRotatingLogger``: the timestamp in the names of rotated log files is in UTC instead of local time. (:issue:`2126`)
+- ASC files: ``ASCReader`` reads header dates that combine a 24-hour time with am/pm, such as ``Sep 30 15:06:13.191 pm 2017``. (:issue:`2009`)
+- candump log files: ``CanutilsLogWriter`` writes nonzero timestamps as supplied, also when they are earlier than those of previous messages, as ``candump -L`` does; before, a message older than the first message got the first message's timestamp. (:issue:`2223`, :issue:`2224`)
+- MF4 files:
+
+  - :class:`~can.MF4Reader` and :class:`~can.MF4Writer` convert between the 1-based ``BusChannel`` of MF4 files and the 0-based :attr:`can.Message.channel`, like the ASC and BLF readers and writers, so ``can.logconvert`` keeps bus numbers when converting from ``.mf4``. Files written by earlier versions of :class:`~can.MF4Writer` contain 0-based ``BusChannel`` values and are now read back with channels shifted down by one (``0`` becomes ``None``, ``1`` becomes ``0``). (:issue:`2164`, :issue:`2166`)
+  - :class:`~can.MF4Writer` sets bit 31 of the ``ID`` member for extended IDs, so tools that look only at ``ID`` can tell standard and extended IDs apart, and stores ``IDE`` as a single bit on bit 31 instead of a separate byte. python-can 4.4 and earlier read extended IDs from such files with bit 31 still set in ``arbitration_id``. (:issue:`2229`)
+
+- TRC files: :class:`~can.TRCReader` reads TRC bus ``N`` as channel ``N - 1``, matching :class:`~can.TRCWriter` and the other log readers; files without a bus column are read as channel ``0`` instead of ``1``. (:issue:`2190`)
+- ``cantact``: ``CantactBus.recv(timeout=None)`` blocks until a frame arrives instead of raising :class:`TypeError`. (:issue:`2026`, :issue:`2220`)
+- ``gs_usb``: uses the ``pyusb`` package, so WinUSB can be used on Windows instead of libusbK; ``GsUsbBus.recv(timeout=None)`` blocks until a frame arrives. (:issue:`2031`, :issue:`2203`)
+- ``ixxat``: on the classic CAN bus, a data overrun raises ``VCIDataOverrunError`` instead of only logging a warning, and controller errors raise the new ``VCIError`` subclasses ``VCIErrorLimitExceededError`` and ``VCIBusCouplingError``, or ``VCIBusOffError``, which is checked first. (:issue:`2023`)
+- ``pcan``: on Windows, the boot time is taken from ``GetTickCount64``; the ``pcan`` extra no longer installs ``uptime`` on Linux and Windows. (:issue:`2153`)
+- Packaging: ``wrapt`` 2.x is supported, and the ``multicast`` extra accepts every ``msgpack`` 1.x release. (:issue:`1980`, :issue:`2128`)
+- Performance:
+
+  - ``slcan``: ``recv()`` is faster and stays fast when many frames are waiting in the serial buffer. (:issue:`2027`, :issue:`2028`, :issue:`2080`)
+  - ``socketcan``: receiving a frame takes about a third less CPU time. (:issue:`2097`)
+  - ``can.Logger`` and ``can.LogReader`` no longer search the installed entry points every time they are created. (:issue:`2155`, :issue:`2156`)
+
+
+Fixed
+~~~~~
+
+- Configuration:
+
+  - Port ``65535`` is accepted in the bus configuration. (:issue:`2214`)
+  - Loading the configuration no longer modifies the dictionaries passed in, including ``can.rc``, when it renames the legacy ``bustype`` key. (:issue:`2140`, :issue:`2142`)
+
+- ``can.BitTiming`` and ``can.BitTimingFd``:
+
+  - ``can.BitTiming`` no longer rejects bit rate prescalers greater than 64 when ``strict=False``. (:issue:`2061`, :issue:`2062`)
+  - ``from_sample_point()`` and ``iterate_from_sample_point()`` no longer miss timings that are valid in strict mode, and a requested sample point of 50 % no longer fails for some bit times with an odd number of time quanta. (:issue:`2216`)
+
+- ``can.Notifier``:
+
+  - Messages still queued when ``stop()`` is called are no longer delivered to listeners that were already stopped or that write to closed log files. (:issue:`1712`, :issue:`2110`)
+  - With an asyncio event loop, exceptions raised by synchronous listeners and coroutine callbacks are passed to ``Listener.on_error()`` and stored in ``Notifier.exception``. (:issue:`1912`, :issue:`2096`)
+  - With an asyncio event loop, receive errors of a bus are delivered to the listeners, and :class:`~can.AsyncBufferedReader` raises queued errors in message order. (:issue:`1865`, :issue:`2169`)
+  - The notifier keeps a reference to the asyncio tasks it creates, so they are no longer garbage-collected before they finish. (:issue:`1938`, :issue:`1982`)
+
+- ``can.Printer``: writes to the current ``sys.stdout`` instead of the one set when python-can was imported, and ``stop()`` no longer closes that earlier stream when ``sys.stdout`` has been redirected. (:issue:`2206`)
+- ``can.ThreadSafeBus``:
+
+  - Reading ``state`` and ``protocol`` no longer waits for a thread that is blocked in ``recv()``. (:issue:`1891`, :issue:`2152`)
+  - Thread-based periodic sends no longer run concurrently with explicit ``send()`` calls in the underlying bus. (:issue:`1620`, :issue:`2116`)
+
+- CLI scripts:
+
+  - ``can.logger``: stops on ``SIGTERM`` (e.g. from ``systemctl stop``) the same way as on Ctrl+C, so the log file is completed instead of left empty or truncated. (:issue:`896`, :issue:`2188`)
+  - ``can.logger``: ``--active`` no longer raises ``NotImplementedError`` on interfaces that cannot set ``bus.state``, and ``--passive`` works on every interface that supports listen-only mode, not only on ``pcan`` and ``systec``. (:issue:`2149`)
+  - ``can.logger``, ``can.viewer`` and ``can.cli.add_bus_arguments``: the inverted filter syntax ``<can_id>~<can_mask>`` keeps its mask, so it no longer blocks every frame on SocketCAN. Other interfaces cannot invert a filter; they still let every frame pass and now log a warning. (:issue:`2181`, :issue:`2182`)
+  - ``can.viewer``: scrolling or resizing the terminal no longer increases message counts or resets receive intervals. (:issue:`1407`, :issue:`2112`)
+
+- ASC files:
+
+  - ``ASCReader`` no longer drops the first frame of files whose header has no ``internal events logged`` line. (:issue:`2137`)
+  - ``ASCReader`` reads Classical CAN frames, remote frames and empty CAN FD frames stored as ``CANFD`` records with their correct flags and DLC, and reads the CAN FD records of CANoe 7.x, which put the identifier before the direction. (:issue:`2139`, :issue:`2154`)
+  - ``ASCReader`` sets ``dlc=8`` for Classical CAN frames with a raw DLC of 9 to 15 instead of the CAN FD length. (:issue:`2195`)
+  - ``ASCReader`` skips malformed frame records with a warning instead of returning truncated payloads or stopping. (:issue:`2160`, :issue:`2161`)
+  - ``ASCReader`` with ``relative_timestamp=False`` adds up the offsets of files written with ``timestamps relative``. (:issue:`2022`, :issue:`2032`)
+  - ``ASCWriter`` writes a message that is older than the previous one with the previous message's timestamp; before, a message older than the start time was written with its absolute timestamp as offset. (:issue:`2022`, :issue:`2032`)
+  - ``ASCWriter`` writes the header date with the correct milliseconds and measures message offsets from it, so absolute timestamps no longer read back up to 1 s off. With ``relative_timestamp=True``, the first message of a new file can now read back as e.g. ``0.0009`` instead of ``0.0``. (:issue:`2193`, :issue:`2200`)
+
+- BLF files:
+
+  - :class:`~can.BLFReader` raises ``BLFParseError`` for objects that are smaller than their header or whose payload is incomplete, instead of looping endlessly on zero-sized objects or reading bytes of the next object as message data. (:issue:`1584`, :issue:`2109`, :issue:`2132`)
+  - :class:`~can.BLFReader` reads the error frames of CAN FD channels (``CAN_FD_ERROR_64`` objects) instead of skipping them silently. (:issue:`2201`)
+
+- candump log files:
+
+  - ``CanutilsLogReader`` reads error frames of every error class as error frames with their error class, data, channel and direction, and ``CanutilsLogWriter`` writes their error class instead of always the bus error class. (:issue:`2146`)
+  - ``CanutilsLogReader`` reads lines with a Classical CAN raw DLC such as ``123#1122334455667788_C`` or ``123#R8_F`` with ``dlc=8`` instead of raising :class:`ValueError` or reading ``R8_0`` to ``R8_9`` as DLC 80 to 89. (:issue:`2163`)
+  - ``CanutilsLogWriter`` keeps the requested data length of remote frames. (:issue:`2136`)
+  - ``CanutilsLogWriter`` writes a message with timestamp ``0`` or ``None`` with the timestamp of the previous line instead of the first message's timestamp. (:issue:`2223`, :issue:`2224`)
+
+- Compressed log files: ``can.LogReader`` passes keyword arguments on for ``.gz`` files, and ``can.Logger`` and ``can.LogReader`` open ``.gz`` files whose names contain more dots. (:issue:`2202`)
+- MF4 files:
+
+  - :class:`~can.MF4Writer` starts the file at the timestamp of the first message instead of the time the writer was created, so earlier messages no longer get negative timestamps, and writes a message older than the previous one of its channel group (data, error or remote frames) with that message's timestamp, so the time stamps of a group no longer decrease. (:issue:`1629`, :issue:`2210`, :issue:`2225`)
+  - :class:`~can.MF4Reader` reads frames of files without an ``IDE`` member as standard or extended according to bit 31 of the ``ID`` member, instead of reading every frame as extended. (:issue:`2229`)
+  - :class:`~can.MF4Reader` no longer crashes on data frames and error frames whose payload is stored as a packed scalar. (:issue:`1913`, :issue:`2115`, :issue:`2228`)
+  - :class:`~can.MF4Reader` and :class:`~can.MF4Writer` work with the upcoming ``asammdf`` 9. (:issue:`2228`)
+  - MF4 support is no longer disabled when ``asammdf`` is imported before ``can``, and a broken dependency of an installed ``asammdf`` is reported as such instead of as a missing ``asammdf``. (:issue:`2122`, :issue:`2123`)
+
+- TRC files:
+
+  - :class:`~can.TRCReader` reads the payload length of CAN FD and long J1939 messages in TRC 2.x files correctly. (:issue:`2135`)
+  - :class:`~can.TRCReader` reads ``FE`` as a CAN FD frame with ESI set and ``BI`` as one with BRS and ESI set. (:issue:`2204`, :issue:`2205`)
+  - :class:`~can.TRCWriter` no longer shifts all timestamps when the first message is an error frame, which it does not write. (:issue:`2194`)
+
+- ``cantact``:
+
+  - ``CantactBus.recv()`` no longer raises :class:`~can.exceptions.CanOperationError` for ``float("inf")`` or other timeouts beyond the driver's range, and lets other Python threads run while it waits. (:issue:`2220`)
+  - ``can.detect_available_configs()`` returns CANtact channels as numbers that ``can.Bus`` accepts, instead of ``"ch:0"`` strings. (:issue:`2217`)
+
+- ``etas``:
+
+  - ``EtasBus`` applies the ``can_filters`` passed to its constructor instead of accepting every frame. (:issue:`2167`)
+  - ``EtasBus.set_filters()`` removes all previously installed filters, not only the first one. (:issue:`2171`)
+  - ``EtasBus`` honours ``"extended": False`` in a filter, and receives frames through a filter whose ``can_id`` has bits set outside ``can_mask`` beyond the identifier range. (:issue:`2177`, :issue:`2178`)
+
+- ``gs_usb``:
+
+  - ``GsUsbBus.recv()`` timeouts shorter than 0.5 ms no longer turn into a blocking read. (:issue:`2203`)
+  - ``GsUsbBus.send()`` no longer pads the data of the passed message to 8 bytes in place. (:issue:`2227`)
+
+- ``ixxat``:
+
+  - Receive timestamps are based on the correct controller start time, and timestamp wraps are kept while startup messages are drained and during CAN FD and non-blocking reads. (:issue:`2103`, :issue:`2118`)
+  - With ``fd=True``, controllers that support either 11-bit or 29-bit identifiers, but not both at once, receive messages of the identifier type selected by ``extended`` instead of none. (:issue:`2230`)
+
+- ``kvaser``:
+
+  - Opening a channel with Linux CANlib no longer fails with ``canERR_PARAM``, a regression in 4.6.0. (:issue:`2050`, :issue:`2134`)
+  - A single filter no longer lets messages with the other identifier type through. (:issue:`2192`)
+  - The deprecated silent ``driver_mode`` is applied with ``single_handle=False`` too. (:issue:`2149`)
+
+- ``pcan``:
+
+  - On Linux, timestamps are no longer offset by the system boot time when ``uptime`` is installed. (:issue:`2108`, :issue:`2119`)
+  - Controller status entries are skipped instead of being returned as CAN messages. (:issue:`2133`)
+  - ``PCANBasic.GetValue()`` and ``SetValue()`` pass a 64-bit buffer only for the 11-bit and 29-bit acceptance filter parameters, instead of for every other integer parameter. (:issue:`2141`, :issue:`2143`)
+
+- ``seeedstudio``: an invalid ``operation_mode`` raises :class:`ValueError` before the serial port is opened, instead of a ``KeyError`` afterwards. (:issue:`2149`)
+- ``serial``:
+
+  - Received remote frames no longer consume payload bytes, which broke the stream for remote frames with a DLC above 0. (:issue:`2151`)
+  - A read that times out in the middle of a frame raises :class:`~can.exceptions.CanOperationError` instead of ``struct.error`` or :class:`TypeError`, or returning a message with a truncated payload. (:issue:`2157`, :issue:`2175`)
+
+- ``slcan``:
+
+  - Received frame lines that are cut short, malformed, or whose length does not match their identifier, DLC and data, are logged and dropped instead of raising :class:`ValueError`, which stopped a ``Notifier``'s receive thread, or being read as a different frame. (:issue:`1821`, :issue:`2179`, :issue:`2198`)
+  - Received bytes that are not valid UTF-8 no longer make every following read raise :class:`~can.exceptions.CanOperationError`; the line that contains them is dropped. (:issue:`2226`)
+
+- ``socketcan``:
+
+  - ``SocketcanBus`` works with socket file descriptors above 1023 instead of failing with "filedescriptor out of range in select()". (:issue:`2053`, :issue:`2056`, :issue:`2218`)
+  - ``SocketcanBus`` no longer fails when ``SO_TIMESTAMPNS`` is unavailable, and falls back to ``time.time()`` when a frame has no receive timestamp. (:issue:`1538`, :issue:`2176`)
+  - ``SocketcanBus`` no longer passes frames that do not match ``can_filters`` when they arrive while the bus is created. (:issue:`1565`, :issue:`2189`)
+  - ``SocketcanBus.send()`` retries while the transmit queue is full (``ENOBUFS``) instead of failing before its timeout expires. (:issue:`2004`, :issue:`2148`)
+
+- ``socketcand``:
+
+  - Remote frames, error frames and CAN FD frames are refused instead of being sent as Classical CAN data frames or dropped, because the socketcand protocol cannot express them. (:issue:`2091`, :issue:`2100`, :issue:`2212`)
+  - The handshake no longer fails when a server reply arrives split over several reads or together with the first CAN frames. (:issue:`2150`)
+
+- ``systec``: errors report the USB-CAN return code instead of raising :class:`TypeError`. (:issue:`2077`, :issue:`2081`)
+- ``systec`` and ``vector``: importing the interface on Python 3.14 no longer emits a ``DeprecationWarning`` about ``_pack_`` without ``_layout_``. (:issue:`2162`)
+- ``udp_multicast``: a received datagram that is not a valid message is logged and dropped instead of raising :class:`~can.exceptions.CanOperationError`, which stopped a ``Notifier``'s receive thread. (:issue:`2173`, :issue:`2174`)
+- ``vector``: ``VectorBus`` no longer lets through messages that its filters exclude, because the XL driver filters 11-bit and 29-bit identifiers separately. (:issue:`2197`)
+
+
 Version `v4.6.1 <https://github.com/hardbyte/python-can/tree/v4.6.1>`_ - 2025-08-12
 -----------------------------------------------------------------------------------
 

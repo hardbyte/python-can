@@ -18,8 +18,6 @@ from ..typechecking import StringPathLike
 from ..util import channel2int, dlc2len, len2dlc
 from .generic import TextIOMessageReader, TextIOMessageWriter
 
-_LOCAL_TZ: Final = datetime.now(UTC).astimezone().tzinfo
-
 CAN_MSG_EXT = 0x80000000
 CAN_ID_MASK = 0x1FFFFFFF
 ASC_FLAG_REMOTE_FRAME = 0x10
@@ -50,7 +48,7 @@ class ASCReader(TextIOMessageReader):
         file: StringPathLike | TextIO,
         base: str = "hex",
         relative_timestamp: bool = True,
-        tz: tzinfo | None = _LOCAL_TZ,
+        tz: tzinfo | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -67,7 +65,8 @@ class ASCReader(TextIOMessageReader):
             `relative` (starting at 0.0) or `absolute` (starting at
             the system time). Default is `True` (relative).
         :param tz:
-            Timezone for absolute timestamps. Defaults to local timezone.
+            Timezone for absolute timestamps. Defaults to ``None``, which
+            means local time, including daylight saving time.
         """
         super().__init__(file, mode="r")
 
@@ -169,13 +168,22 @@ class ASCReader(TextIOMessageReader):
 
         for format_str in datetime_formats:
             try:
-                return (
-                    datetime.strptime(datetime_string, format_str)
-                    .replace(tzinfo=tz)
-                    .timestamp()
-                )
+                dt = datetime.strptime(datetime_string, format_str)
             except ValueError:
                 continue
+            if tz is not None:
+                return dt.replace(tzinfo=tz).timestamp()
+            # The UTC offset of dt depends on the instant being computed (DST),
+            # and naive dt.timestamp() raises OSError on Windows near the epoch.
+            # So start from a guess before the result, then twice look up the
+            # offset at the guess and convert dt with it: the second pass corrects
+            # for a DST change after the guess. Starting early also resolves an
+            # ambiguous time to its earlier occurrence. Windows needs the clamp.
+            ts = dt.replace(tzinfo=UTC).timestamp() - 86400
+            for _ in range(2):
+                local = datetime.fromtimestamp(max(ts, 0.0), UTC).astimezone()
+                ts = dt.replace(tzinfo=local.tzinfo).timestamp()
+            return ts
 
         raise ValueError(f"Unsupported datetime format: '{datetime_string}'")
 
@@ -440,7 +448,7 @@ class ASCWriter(TextIOMessageWriter):
         self,
         file: StringPathLike | TextIO,
         channel: int = 1,
-        tz: tzinfo | None = _LOCAL_TZ,
+        tz: tzinfo | None = None,
         timestamps_format: Literal["absolute", "relative"] = "absolute",
         **kwargs: Any,
     ) -> None:
@@ -453,7 +461,8 @@ class ASCWriter(TextIOMessageWriter):
             a default channel to use when the message does not
             have a channel set. Default is 1.
         :param tz:
-            Timezone for timestamps in the log file. Defaults to local timezone.
+            Timezone for timestamps in the log file. Defaults to ``None``,
+            which means local time, including daylight saving time.
         :param timestamps_format:
             the format of timestamps in the header.
             Use ``"absolute"`` (default) so that readers can recover
@@ -522,8 +531,15 @@ class ASCWriter(TextIOMessageWriter):
         if not self.header_written:
             self.started = self.last_timestamp = timestamp or 0.0
 
-            start_time = datetime.fromtimestamp(self.last_timestamp, tz=self._timezone)
+            # an aware start_time keeps .timestamp() below Windows-safe near the epoch
+            start_time = datetime.fromtimestamp(self.last_timestamp, UTC).astimezone(
+                self._timezone
+            )
             formatted_date = self._format_header_datetime(start_time)
+            # the header only holds milliseconds, so measure the offsets from that
+            self.started = self.last_timestamp = start_time.replace(
+                microsecond=start_time.microsecond // 1000 * 1000
+            ).timestamp()
 
             self.file.write(f"Begin Triggerblock {formatted_date}\n")
             self.header_written = True
