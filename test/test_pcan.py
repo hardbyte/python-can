@@ -6,7 +6,6 @@ import ctypes
 import importlib.util
 import struct
 import sys
-import time
 import unittest
 from types import ModuleType, SimpleNamespace
 from unittest import mock
@@ -384,7 +383,7 @@ class TestPCANBus(unittest.TestCase):
             return boot + awake + slept
 
         def uptime_clock(clock_id: int) -> float:
-            assert clock_id == time.CLOCK_UPTIME_RAW
+            assert clock_id == 8  # CLOCK_UPTIME_RAW in Darwin's <time.h>
             return awake
 
         spec = importlib.util.spec_from_file_location(
@@ -398,7 +397,6 @@ class TestPCANBus(unittest.TestCase):
             patch("can.interfaces.pcan.basic.IS_MACOS", True),
             patch("time.time", wall_clock),
             patch("time.clock_gettime", uptime_clock, create=True),
-            patch("time.CLOCK_UPTIME_RAW", 8, create=True),
         ):
             spec.loader.exec_module(backend)
             backend.HAS_EVENTS = False

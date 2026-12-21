@@ -60,11 +60,10 @@ On Cygwin, this requires the ``uptime`` package
 (``pip install python-can[pcan]``);
 without it, timestamps are relative to system startup.
 
-On macOS, PCBUSB counts timestamps on the system uptime clock, which stops
-while the Mac sleeps (see
-`PCBUSB issue #26 <https://github.com/mac-can/PCBUSB-Library/issues/26>`__).
-python-can converts them with an offset from the same clock that is updated
-on every receive, so sleep does not shift them, see :issue:`2092`.
+On macOS, the PCBUSB timestamp counter stops while the Mac sleeps.
+python-can converts it with an offset from the system uptime clock, which
+also stops during sleep, and updates the offset on every receive, so sleep
+does not shift the timestamps, see :issue:`2092`.
 
 Bus
 ---

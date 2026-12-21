@@ -90,6 +90,9 @@ log = logging.getLogger("can.pcan")
 
 MIN_PCAN_API_VERSION = version.parse("4.2.0")
 
+# PyPy does not define time.CLOCK_UPTIME_RAW, 8 is its value in Darwin's <time.h>
+CLOCK_UPTIME_RAW: int = getattr(time, "CLOCK_UPTIME_RAW", 8)
+
 # explicit uninitialized marker 'None' to distinguish from the case where the boot time is 0 (Linux)
 boottimeEpoch = None
 if IS_LINUX:
@@ -103,12 +106,12 @@ elif IS_WINDOWS:
     tick_count = get_tick_count()
     boottimeEpoch = time.time() - tick_count / 1000
 elif IS_MACOS:
-    # PCBUSB timestamps count the time since boot on the Darwin system clock
-    # (mach_absolute_time), which stops while the Mac sleeps. Adding the wall
-    # clock boot time would put them behind by the total sleep time since boot,
-    # so the offset is taken from the same clock and updated on every receive,
-    # see _get_timestamp_offset().
-    boottimeEpoch = time.time() - time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    # The PCBUSB timestamp counter starts at boot and stops while the Mac
+    # sleeps, like CLOCK_UPTIME_RAW. Adding the wall clock boot time would put
+    # timestamps behind by the total sleep time since boot, so the offset is
+    # taken from that clock and updated on every receive, see
+    # _get_timestamp_offset().
+    boottimeEpoch = time.time() - time.clock_gettime(CLOCK_UPTIME_RAW)
 else:
     try:
         # use the "uptime" library if available
@@ -130,7 +133,7 @@ def _get_timestamp_offset() -> float:
     """Return the offset in seconds from a PCAN timestamp to the Unix epoch."""
     if IS_MACOS:
         # Recomputed each time so that sleep since startup is accounted for.
-        return time.time() - time.clock_gettime(time.CLOCK_UPTIME_RAW)
+        return time.time() - time.clock_gettime(CLOCK_UPTIME_RAW)
     return boottimeEpoch
 
 
