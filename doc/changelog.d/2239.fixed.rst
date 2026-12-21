@@ -1,0 +1,1 @@
+``gs_usb`` now passes the controller's bit timing limits to ``BitTiming.from_sample_point()``, so adapters whose clock needs a bit rate prescaler above the ISO 11898-1 minimum of 32 open at the requested bitrate instead of raising ``ValueError``.
