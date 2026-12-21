@@ -31,6 +31,7 @@ from can.util import (
 from .basic import (
     FEATURE_FD_CAPABLE,
     IS_LINUX,
+    IS_MACOS,
     IS_WINDOWS,
     PCAN_ALLOW_ECHO_FRAMES,
     PCAN_ALLOW_ERROR_FRAMES,
@@ -89,6 +90,9 @@ log = logging.getLogger("can.pcan")
 
 MIN_PCAN_API_VERSION = version.parse("4.2.0")
 
+# PyPy does not define time.CLOCK_UPTIME_RAW, 8 is its value in Darwin's <time.h>
+CLOCK_UPTIME_RAW: int = getattr(time, "CLOCK_UPTIME_RAW", 8)
+
 # explicit uninitialized marker 'None' to distinguish from the case where the boot time is 0 (Linux)
 boottimeEpoch = None
 if IS_LINUX:
@@ -101,6 +105,13 @@ elif IS_WINDOWS:
     get_tick_count.restype = ctypes.c_ulonglong
     tick_count = get_tick_count()
     boottimeEpoch = time.time() - tick_count / 1000
+elif IS_MACOS:
+    # The PCBUSB timestamp counter starts at boot and stops while the Mac
+    # sleeps, like CLOCK_UPTIME_RAW. Adding the wall clock boot time would put
+    # timestamps behind by the total sleep time since boot, so the offset is
+    # taken from that clock and updated on every receive, see
+    # _get_timestamp_offset().
+    boottimeEpoch = time.time() - time.clock_gettime(CLOCK_UPTIME_RAW)
 else:
     try:
         # use the "uptime" library if available
@@ -116,6 +127,15 @@ if boottimeEpoch is None:
     # warn the user about how to interpret the timestamps
     log.warning("Timestamps are relative to boot time and not to Epoch UTC")
     boottimeEpoch = 0
+
+
+def _get_timestamp_offset() -> float:
+    """Return the offset in seconds from a PCAN timestamp to the Unix epoch."""
+    if IS_MACOS:
+        # Recomputed each time so that sleep since startup is accounted for.
+        return time.time() - time.clock_gettime(CLOCK_UPTIME_RAW)
+    return boottimeEpoch
+
 
 HAS_EVENTS = False
 
@@ -625,12 +645,13 @@ class PcanBus(BusABC):
         error_state_indicator = bool(pcan_msg.MSGTYPE & PCAN_MESSAGE_ESI.value)
         is_error_frame = bool(pcan_msg.MSGTYPE & PCAN_MESSAGE_ERRFRAME.value)
 
+        timestamp_offset = _get_timestamp_offset()
         if self._can_protocol is CanProtocol.CAN_FD:
             dlc = dlc2len(pcan_msg.DLC)
-            timestamp = boottimeEpoch + (pcan_timestamp.value / (1000.0 * 1000.0))
+            timestamp = timestamp_offset + (pcan_timestamp.value / (1000.0 * 1000.0))
         else:
             dlc = pcan_msg.LEN
-            timestamp = boottimeEpoch + (
+            timestamp = timestamp_offset + (
                 (
                     pcan_timestamp.micros
                     + 1000 * pcan_timestamp.millis

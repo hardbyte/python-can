@@ -237,7 +237,7 @@ class TestPCANBus(unittest.TestCase):
 
         timestamp = TPCANTimestamp()
         self.mock_pcan.Read = Mock(return_value=(PCAN_ERROR_OK, msg, timestamp))
-        with patch.object(pcan_module, "boottimeEpoch", 0):
+        with patch.object(pcan_module, "_get_timestamp_offset", return_value=0):
             self.bus = can.Bus(interface="pcan")
             recv_msg = self.bus.recv()
         self.assertEqual(recv_msg.arbitration_id, msg.ID)
@@ -261,7 +261,7 @@ class TestPCANBus(unittest.TestCase):
 
         self.mock_pcan.ReadFD = Mock(return_value=(PCAN_ERROR_OK, msg, timestamp))
 
-        with patch.object(pcan_module, "boottimeEpoch", 0):
+        with patch.object(pcan_module, "_get_timestamp_offset", return_value=0):
             self.bus = can.Bus(interface="pcan", fd=True)
             recv_msg = self.bus.recv()
         self.assertEqual(recv_msg.arbitration_id, msg.ID)
@@ -318,6 +318,7 @@ class TestPCANBus(unittest.TestCase):
             with (
                 patch("can.interfaces.pcan.basic.IS_LINUX", linux),
                 patch("can.interfaces.pcan.basic.IS_WINDOWS", windows),
+                patch("can.interfaces.pcan.basic.IS_MACOS", False),
                 patch.object(ctypes, "windll", fake_windll, create=True),
                 patch("time.time", return_value=1_700_100_000),
             ):
@@ -369,6 +370,70 @@ class TestPCANBus(unittest.TestCase):
         self.assertAlmostEqual(
             msg.timestamp, expected_offset + raw_us / 1_000_000, places=6
         )
+
+    @parameterized.expand([("classic", False), ("fd", True)])
+    def test_timestamp_clock_macos_sleep(self, name: str, fd: bool) -> None:
+        # PCBUSB counts microseconds on the Darwin uptime clock, which stops
+        # while the Mac sleeps. Timestamps must still follow the wall clock.
+        boot = 1_700_000_000.0
+        awake = 1_000.0  # uptime clock when the bus is opened
+        slept = 0.0
+
+        def wall_clock() -> float:
+            return boot + awake + slept
+
+        def uptime_clock(clock_id: int) -> float:
+            assert clock_id == 8  # CLOCK_UPTIME_RAW in Darwin's <time.h>
+            return awake
+
+        spec = importlib.util.spec_from_file_location(
+            "can.interfaces.pcan._timestamp_test_macos", pcan_module.__file__
+        )
+        assert spec is not None and spec.loader is not None
+        backend = importlib.util.module_from_spec(spec)
+        with (
+            patch("can.interfaces.pcan.basic.IS_LINUX", False),
+            patch("can.interfaces.pcan.basic.IS_WINDOWS", False),
+            patch("can.interfaces.pcan.basic.IS_MACOS", True),
+            patch("time.time", wall_clock),
+            patch("time.clock_gettime", uptime_clock, create=True),
+        ):
+            spec.loader.exec_module(backend)
+            backend.HAS_EVENTS = False
+            with patch.object(backend, "PCANBasic", return_value=self.mock_pcan):
+                self.bus = backend.PcanBus(fd=fd)
+
+            # The Mac sleeps for an hour, then receives a frame 5 s after waking.
+            slept = 3_600.0
+            awake += 5.0
+            raw_us = int(awake * 1_000_000)
+            if fd:
+                self.mock_pcan.ReadFD.return_value = (
+                    PCAN_ERROR_OK,
+                    TPCANMsgFD(
+                        ID=0x123,
+                        DLC=1,
+                        MSGTYPE=PCAN_MESSAGE_FD.value,
+                        DATA=(ctypes.c_ubyte * 64)(),
+                    ),
+                    TPCANTimestampFD(raw_us),
+                )
+            else:
+                millis, micros = divmod(raw_us, 1000)
+                self.mock_pcan.Read.return_value = (
+                    PCAN_ERROR_OK,
+                    TPCANMsg(
+                        ID=0x123,
+                        LEN=1,
+                        MSGTYPE=PCAN_MESSAGE_STANDARD,
+                        DATA=(ctypes.c_ubyte * 8)(),
+                    ),
+                    TPCANTimestamp(millis=millis, micros=micros),
+                )
+            msg = self.bus.recv(timeout=0)
+
+        self.assertIsNotNone(msg)
+        self.assertAlmostEqual(msg.timestamp, wall_clock(), places=6)
 
     @pytest.mark.timeout(3.0)
     @patch("select.select", return_value=([], [], []))
