@@ -14,9 +14,15 @@ env:
 permissions:
   contents: read
 
+# Superseded PR runs are cancelled; runs on main and releases always complete.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -32,6 +38,25 @@ jobs:
           "pypy311",
           "pypy312",
         ]
+        exclude:
+          # PyPy runs on Linux only; macOS and Windows PyPy jobs were the
+          # slowest and most expensive in the matrix.
+          - os: macos-latest
+            env: pypy311
+          - os: macos-latest
+            env: pypy312
+          - os: windows-latest
+            env: pypy311
+          - os: windows-latest
+            env: pypy312
+          # Pull requests test macOS on the oldest and newest CPython only;
+          # pushes to main and releases run the full macOS row.
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
+            env: py312
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
+            env: py313
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
+            env: py314
       fail-fast: false
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
@@ -145,6 +170,11 @@ jobs:
     needs: [build]
     name: Release to PyPi
     runs-on: ubuntu-latest
+    # Protection rules (required reviewers) live in the repository settings,
+    # and the PyPI trusted publisher is bound to this environment name.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/python-can
     permissions:
       id-token: write
       attestations: write
