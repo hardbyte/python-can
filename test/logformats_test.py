@@ -1218,16 +1218,19 @@ class TestBlfFileFormat(ReaderWriterTest):
 
     @parameterized.expand(
         [
-            (blf.CAN_FD_MESSAGE, 13, 8, False, 8),
-            (blf.CAN_FD_MESSAGE, 13, 32, True, 32),
-            (blf.CAN_FD_MESSAGE_64, 13, 8, False, 8),
-            (blf.CAN_FD_MESSAGE_64, 13, 32, True, 32),
-            (blf.CAN_FD_MESSAGE, 5, 5, False, 5),
-            (blf.CAN_FD_MESSAGE_64, 5, 5, False, 5),
+            (blf.CAN_FD_MESSAGE, 0, 13, 8, False, 8),
+            (blf.CAN_FD_MESSAGE, 0, 13, 32, True, 32),
+            (blf.CAN_FD_MESSAGE_64, 0, 13, 8, False, 8),
+            (blf.CAN_FD_MESSAGE_64, 0, 13, 32, True, 32),
+            (blf.CAN_FD_MESSAGE, 0, 5, 5, False, 5),
+            (blf.CAN_FD_MESSAGE_64, 0, 5, 5, False, 5),
+            (blf.CAN_FD_MESSAGE_64, 0x1000, 5, 5, True, 5),
         ]
     )
-    def test_can_fd_message_raw_dlc(self, obj_type, raw_dlc, valid_bytes, is_fd, dlc):
-        # EDL clear: up to 8 bytes is classic (dlc at most 8), more than 8 is FD
+    def test_can_fd_message_raw_dlc(
+        self, obj_type, fd_flags, raw_dlc, valid_bytes, is_fd, dlc
+    ):
+        # without EDL, up to 8 bytes is classic (dlc at most 8), more than 8 is FD
         header_size = blf.OBJ_HEADER_BASE_STRUCT.size + blf.OBJ_HEADER_V1_STRUCT.size
         data = bytes(range(valid_bytes))
         if obj_type == blf.CAN_FD_MESSAGE:
@@ -1244,11 +1247,30 @@ class TestBlfFileFormat(ReaderWriterTest):
         with file.getbuffer() as buffer:
             if obj_type == blf.CAN_FD_MESSAGE:
                 blf.CAN_FD_MSG_STRUCT.pack_into(
-                    buffer, offset, 1, 0, raw_dlc, 0x3FF, 0, 0, 0, valid_bytes, data
+                    buffer,
+                    offset,
+                    1,
+                    0,
+                    raw_dlc,
+                    0x3FF,
+                    0,
+                    0,
+                    fd_flags,
+                    valid_bytes,
+                    data,
                 )
             else:
                 blf.CAN_FD_MSG_64_STRUCT.pack_into(
-                    buffer, offset, 1, raw_dlc, valid_bytes, 0, 0x3FF, *[0] * 10
+                    buffer,
+                    offset,
+                    1,
+                    raw_dlc,
+                    valid_bytes,
+                    0,
+                    0x3FF,
+                    0,
+                    fd_flags,
+                    *[0] * 8,
                 )
                 data_offset = offset + blf.CAN_FD_MSG_64_STRUCT.size
                 buffer[data_offset : data_offset + valid_bytes] = data
