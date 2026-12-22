@@ -978,6 +978,40 @@ class TestAscFileFormat(ReaderWriterTest):
         self.assertAlmostEqual(result[1].timestamp, 100.3, places=3)
         self.assertAlmostEqual(result[2].timestamp, 101.0, places=3)
 
+    def test_write_relative_timestamp_roundtrip_with_event(self):
+        """An event between two messages does not shift the second message."""
+        with can.ASCWriter(self.test_file_name, timestamps_format="relative") as writer:
+            writer.on_message_received(can.Message(timestamp=100.0))
+            writer.log_event("door opened", timestamp=105.0)
+            writer.on_message_received(can.Message(timestamp=106.0))
+
+        with can.ASCReader(self.test_file_name, relative_timestamp=False) as reader:
+            timestamps = [msg.timestamp for msg in reader]
+
+        self.assertEqual(timestamps, [100.0, 106.0])
+
+    @parameterized.expand(
+        [
+            ("relative", "5.0 1  Statistic: D 1 R 0 XD 0 XR 0 E 0 O 0 B 0.02%", 13.0),
+            ("relative", "5.0 CAN 1 Status:chip status error active", 13.0),
+            ("relative", "2.25 log trigger event\n2.75 SV: 2 0 1 ::Speed = 1", 13.0),
+            ("relative", "// 5.0 in a comment", 8.0),
+            ("relative", "5 is not a timestamp", 8.0),
+            ("relative", "22.12.2026 is not a timestamp", 8.0),
+            ("absolute", "5.0 1  Statistic: D 1 R 0 XD 0 XR 0 E 0 O 0 B 0.02%", 7.0),
+        ]
+    )
+    def test_read_timestamp_after_skipped_line(self, timestamps, skipped, expected):
+        content = (
+            f"base hex timestamps {timestamps}\n"
+            "1.0 1  123  Rx   d 1 01\n"
+            f"{skipped}\n"
+            "7.0 1  123  Rx   d 1 02\n"
+        )
+        with can.ASCReader(StringIO(content), relative_timestamp=False) as reader:
+            _, msg = reader
+        self.assertEqual(msg.timestamp, expected)
+
     def test_write_relative_timestamps_are_per_event_deltas(self):
         """With timestamps_format='relative', each written timestamp is a delta from the
         preceding event (not an offset from measurement start)."""
