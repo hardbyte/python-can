@@ -31,6 +31,7 @@ ASC_MESSAGE_REGEX: Final = re.compile(
     r"\d+\.\d+\s+(\d+\s+(\w+\s+(Tx|Rx)|ErrorFrame)|CANFD)",
     re.ASCII | re.IGNORECASE,
 )
+ASC_EVENT_REGEX: Final = re.compile(r"(?P<timestamp>\d+\.\d+)\s", re.ASCII)
 
 
 logger = logging.getLogger("can.io.asc")
@@ -374,6 +375,9 @@ class ASCReader(TextIOMessageReader):
             if not ASC_MESSAGE_REGEX.match(line):
                 # line might be a comment, chip status,
                 # J1939 message or some other unsupported event
+                if event_match := ASC_EVENT_REGEX.match(line):
+                    # relative timestamps count from the preceding event of any type
+                    self._last_timestamp += float(event_match.group("timestamp"))
                 continue
 
             msg_kwargs: dict[str, float | bool | int] = {}
