@@ -443,6 +443,63 @@ class slcanTestCase(unittest.TestCase):
         rx_msg = self.bus.recv(TIMEOUT)
         self.assertTrue(msg.equals(rx_msg, timestamp_delta=None))
 
+    def test_send_unrepresentable_frame_is_rejected(self):
+        # The ASCII protocol reads every field at a fixed offset, so a frame
+        # it cannot represent would go out as a different frame, or as a line
+        # the receiving side drops as malformed. Nothing must be written.
+        for msg in (
+            # no error flag: the error class would go out as a data frame
+            can.Message(
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_error_frame=True,
+                data=[0xAA],
+            ),
+            # identifiers wider than their field shift the DLC and data along
+            can.Message(arbitration_id=0x800, is_extended_id=False, data=[0xAA]),
+            can.Message(arbitration_id=-1, is_extended_id=False, data=[0xAA]),
+            can.Message(arbitration_id=0x20000000, is_extended_id=True, data=[0xAA]),
+            # the classic DLC digit is a data length of 0 to 8
+            can.Message(
+                arbitration_id=0x123, is_extended_id=False, dlc=15, data=[1] * 8
+            ),
+            can.Message(
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_remote_frame=True,
+                dlc=9,
+            ),
+            # the DLC and the data that follows it must agree
+            can.Message(
+                arbitration_id=0x123, is_extended_id=False, dlc=2, data=[1, 2, 3]
+            ),
+            can.Message(arbitration_id=0x123, is_extended_id=False, dlc=3, data=[1]),
+            # a CAN FD DLC code stands for a fixed data length, 9 means 12 bytes
+            can.Message(
+                arbitration_id=0x123, is_extended_id=False, is_fd=True, data=[1] * 9
+            ),
+            can.Message(
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_fd=True,
+                dlc=12,
+                data=[1] * 9,
+            ),
+            # CAN FD has no remote frames: this would go out as a classic one
+            can.Message(
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_fd=True,
+                is_remote_frame=True,
+                dlc=3,
+            ),
+        ):
+            with self.subTest(msg=msg):
+                self.serial._output_buffer = b""
+                with self.assertRaises(can.CanOperationError):
+                    self.bus.send(msg)
+                self.assertEqual(self.serial.get_output_buffer(), b"")
+
     def test_partial_recv(self):
         self.serial.set_input_buffer(b"T12ABCDEF")
         msg = self.bus.recv(TIMEOUT)
@@ -479,6 +536,10 @@ class slcanTestCase(unittest.TestCase):
             b"t2320102\r",  # t12320102 with a digit of the identifier lost
             b"t1231AAt4561BB\r",  # two frames joined by a lost terminator
             b"t1233010203040506\r",  # more data than the DLC says
+            b"t1239001122334455667788\r",  # classic DLC of 9
+            b"T000001239001122334455667788\r",  # extended classic DLC of 9
+            b"r1239\r",  # remote DLC of 9
+            b"R000001239\r",  # extended remote DLC of 9
             b"t8000\r",  # standard identifier above 0x7FF
             b"T200000000\r",  # extended identifier above 0x1FFFFFFF
             b"t1232AABB12G4\r",  # a timestamp that is not hex
