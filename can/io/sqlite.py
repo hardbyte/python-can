@@ -233,8 +233,9 @@ class SqliteWriter(MessageWriter, BufferedReader):
                     self.num_frames += count
                     self.last_write = time.time()
 
-                # check if we are still supposed to run and go back up if yes
-                if self._stop_running_event.is_set():
+                # check if we are still supposed to run and go back up if yes,
+                # the queue may still hold messages if the buffer was full
+                if self._stop_running_event.is_set() and self.buffer.empty():
                     break
 
         finally:

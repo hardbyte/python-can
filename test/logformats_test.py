@@ -2206,6 +2206,16 @@ class TestSqliteDatabaseFormat(ReaderWriterTest):
 
         self.assertMessagesEqual(self.original_messages, read_messages)
 
+    def test_stop_writes_all_buffered_messages(self):
+        """Messages beyond a full write buffer are written before stop() returns."""
+        count = 3 * can.SqliteWriter.MAX_BUFFER_SIZE_BEFORE_WRITES
+        with self.writer_constructor(self.test_file_name) as writer:
+            for i in range(count):
+                writer.on_message_received(can.Message(timestamp=i, arbitration_id=i))
+
+        with self.reader_constructor(self.test_file_name) as reader:
+            self.assertEqual([msg.arbitration_id for msg in reader], list(range(count)))
+
 
 class TestPrinter(unittest.TestCase):
     """Tests that can.Printer does not crash.
