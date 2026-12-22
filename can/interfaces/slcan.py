@@ -398,6 +398,9 @@ class slcanBus(BusABC):
                 data = _decode_data(string, 10, CAN_FD_DLC[dlc])
 
             if string and canId is not None:
+                if not isFd and dlc > 8:
+                    # The classic DLC digit is a data length of 0 to 8
+                    raise ValueError(f"classic DLC {dlc} is out of range")
                 _check_frame_line(
                     string, canId, extended, 0 if data is None else len(data)
                 )
