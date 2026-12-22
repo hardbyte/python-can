@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO, StringIO
 from itertools import product, zip_longest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from parameterized import parameterized
 
@@ -1646,6 +1646,35 @@ class TestCsvFileFormat(ReaderWriterTest):
             preserves_channel=False,
             adds_default_channel=None,
         )
+
+    @parameterized.expand(product((".csv", ".csv.gz"), (False, True)))
+    def test_append_to_new_or_empty_file(self, suffix, exists):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"log{suffix}"
+            if exists:
+                path.touch()
+            for arbitration_ids in ((), (1,), (2, 3)):
+                with can.Logger(path, append=True) as writer:
+                    for arbitration_id in arbitration_ids:
+                        writer(can.Message(arbitration_id=arbitration_id))
+            with can.LogReader(path) as reader:
+                self.assertEqual([msg.arbitration_id for msg in reader], [1, 2, 3])
+
+    def test_append_to_file_object(self):
+        with open(self.test_file_name, "w") as file:
+            file.write("own header, still buffered\n")
+            can.CSVWriter(file, append=True)
+        with open(self.test_file_name) as file:
+            self.assertEqual(file.read(), "own header, still buffered\n")
+
+        # without a file on disk, only the append flag decides
+        for append in (False, True):
+            text = StringIO()
+            can.CSVWriter(text, append=append)
+            self.assertEqual(text.getvalue() == "", append)
+        write_only = Mock(spec=["write"])
+        can.CSVWriter(write_only, append=True)
+        write_only.write.assert_not_called()
 
 
 @unittest.skipIf(asammdf is None, "MF4 is unavailable")
