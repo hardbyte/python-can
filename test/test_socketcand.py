@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+import queue
 import socket
 import threading
 import unittest
@@ -98,7 +99,7 @@ class TestHandshake(unittest.TestCase):
     """The server replies arrive on a TCP stream, so a read can hold part
     of a reply or a reply followed by frames."""
 
-    def _serve(self, chunks):
+    def _serve(self, chunks, close=False):
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.bind(("127.0.0.1", 0))
         server.listen(1)
@@ -117,7 +118,7 @@ class TestHandshake(unittest.TestCase):
                         conn.sendall(chunk.encode("ascii"))
                         threading.Event().wait(0.05)
                 # wait for the client to close the connection
-                while conn.recv(256):
+                while not close and conn.recv(256):
                     pass
 
         thread = threading.Thread(target=run, daemon=True)
@@ -170,6 +171,47 @@ class TestHandshake(unittest.TestCase):
         port = self._serve([(None, ["SSH-2.0-OpenSSH_9.6\r\n"])])
         with self.assertRaises(can.CanInitializationError):
             can.Bus(interface="socketcand", channel="can0", host="127.0.0.1", port=port)
+
+    def test_recv_raises_after_server_closed(self):
+        port = self._serve(
+            [
+                (None, ["< hi >"]),
+                ("< open can0 >", ["< ok >"]),
+                # the server sends a split frame and closes in the middle of another
+                (
+                    "< rawmode >",
+                    ["< ok >", "< frame 1", "23 1.0 01 >< frame 124 2.0 02 >< fr"],
+                ),
+            ],
+            close=True,
+        )
+        with can.Bus(
+            interface="socketcand", channel="can0", host="127.0.0.1", port=port
+        ) as bus:
+            self.assertEqual(bus.recv(timeout=1).arbitration_id, 0x123)
+            self.assertEqual(bus.recv(timeout=1).arbitration_id, 0x124)
+            with self.assertRaisesRegex(can.CanOperationError, "closed"):
+                bus.recv(timeout=1)
+
+    def test_notifier_reports_closed_connection(self):
+        port = self._serve(
+            [
+                (None, ["< hi >"]),
+                ("< open can0 >", ["< ok >"]),
+                ("< rawmode >", ["< ok >"]),
+            ],
+            close=True,
+        )
+        errors = queue.SimpleQueue()
+        listener = can.BufferedReader()
+        listener.on_error = errors.put
+        with (
+            can.Bus(
+                interface="socketcand", channel="can0", host="127.0.0.1", port=port
+            ) as bus,
+            can.Notifier(bus, [listener], timeout=0.1),
+        ):
+            self.assertIsInstance(errors.get(timeout=2), can.CanOperationError)
 
 
 if __name__ == "__main__":

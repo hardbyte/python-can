@@ -302,9 +302,10 @@ class SocketCanDaemonBus(can.BusABC):
                 log.debug("Socket not ready")
                 return None, False
 
-            ascii_msg = self.__socket.recv(1024).decode(
-                "ascii"
-            )  # may contain multiple messages
+            data = self.__socket.recv(1024)  # may contain multiple messages
+            if not data:
+                raise can.CanOperationError("The server closed the connection")
+            ascii_msg = data.decode("ascii")
             if self.__tcp_tune:
                 self.__socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
             self.__receive_buffer += ascii_msg
@@ -317,6 +318,8 @@ class SocketCanDaemonBus(can.BusABC):
             )
             return can_message, False
 
+        except can.CanOperationError:
+            raise
         except Exception as exc:
             log.error(f"Failed to receive: {exc}  {traceback.format_exc()}")
             raise can.CanError(
