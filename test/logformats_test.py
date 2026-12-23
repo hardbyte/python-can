@@ -978,6 +978,40 @@ class TestAscFileFormat(ReaderWriterTest):
         self.assertAlmostEqual(result[1].timestamp, 100.3, places=3)
         self.assertAlmostEqual(result[2].timestamp, 101.0, places=3)
 
+    def test_write_relative_timestamp_roundtrip_with_event(self):
+        """An event between two messages does not shift the second message."""
+        with can.ASCWriter(self.test_file_name, timestamps_format="relative") as writer:
+            writer.on_message_received(can.Message(timestamp=100.0))
+            writer.log_event("door opened", timestamp=105.0)
+            writer.on_message_received(can.Message(timestamp=106.0))
+
+        with can.ASCReader(self.test_file_name, relative_timestamp=False) as reader:
+            timestamps = [msg.timestamp for msg in reader]
+
+        self.assertEqual(timestamps, [100.0, 106.0])
+
+    @parameterized.expand(
+        [
+            ("relative", "5.0 1  Statistic: D 1 R 0 XD 0 XR 0 E 0 O 0 B 0.02%", 13.0),
+            ("relative", "5.0 CAN 1 Status:chip status error active", 13.0),
+            ("relative", "2.25 log trigger event\n2.75 SV: 2 0 1 ::Speed = 1", 13.0),
+            ("relative", "// 5.0 in a comment", 8.0),
+            ("relative", "5 is not a timestamp", 8.0),
+            ("relative", "22.12.2026 is not a timestamp", 8.0),
+            ("absolute", "5.0 1  Statistic: D 1 R 0 XD 0 XR 0 E 0 O 0 B 0.02%", 7.0),
+        ]
+    )
+    def test_read_timestamp_after_skipped_line(self, timestamps, skipped, expected):
+        content = (
+            f"base hex timestamps {timestamps}\n"
+            "1.0 1  123  Rx   d 1 01\n"
+            f"{skipped}\n"
+            "7.0 1  123  Rx   d 1 02\n"
+        )
+        with can.ASCReader(StringIO(content), relative_timestamp=False) as reader:
+            _, msg = reader
+        self.assertEqual(msg.timestamp, expected)
+
     def test_write_relative_timestamps_are_per_event_deltas(self):
         """With timestamps_format='relative', each written timestamp is a delta from the
         preceding event (not an offset from measurement start)."""
@@ -1215,6 +1249,70 @@ class TestBlfFileFormat(ReaderWriterTest):
         self.assertEqual(msg.bitrate_switch, is_fd)
         self.assertEqual(msg.error_state_indicator, is_fd)
         self.assertEqual(msg.dlc, dlc)
+
+    @parameterized.expand(
+        [
+            (blf.CAN_FD_MESSAGE, 0, 13, 8, False, 8),
+            (blf.CAN_FD_MESSAGE, 0, 13, 32, True, 32),
+            (blf.CAN_FD_MESSAGE_64, 0, 13, 8, False, 8),
+            (blf.CAN_FD_MESSAGE_64, 0, 13, 32, True, 32),
+            (blf.CAN_FD_MESSAGE, 0, 5, 5, False, 5),
+            (blf.CAN_FD_MESSAGE_64, 0, 5, 5, False, 5),
+            (blf.CAN_FD_MESSAGE_64, 0x1000, 5, 5, True, 5),
+        ]
+    )
+    def test_can_fd_message_raw_dlc(
+        self, obj_type, fd_flags, raw_dlc, valid_bytes, is_fd, dlc
+    ):
+        # without EDL, up to 8 bytes is classic (dlc at most 8), more than 8 is FD
+        header_size = blf.OBJ_HEADER_BASE_STRUCT.size + blf.OBJ_HEADER_V1_STRUCT.size
+        data = bytes(range(valid_bytes))
+        if obj_type == blf.CAN_FD_MESSAGE:
+            payload_size = blf.CAN_FD_MSG_STRUCT.size
+        else:
+            payload_size = blf.CAN_FD_MSG_64_STRUCT.size + valid_bytes
+        file = self._prepend_blf_object(1, obj_type, header_size + payload_size)
+        offset = (
+            blf.FILE_HEADER_SIZE
+            + blf.OBJ_HEADER_BASE_STRUCT.size
+            + blf.LOG_CONTAINER_STRUCT.size
+            + header_size
+        )
+        with file.getbuffer() as buffer:
+            if obj_type == blf.CAN_FD_MESSAGE:
+                blf.CAN_FD_MSG_STRUCT.pack_into(
+                    buffer,
+                    offset,
+                    1,
+                    0,
+                    raw_dlc,
+                    0x3FF,
+                    0,
+                    0,
+                    fd_flags,
+                    valid_bytes,
+                    data,
+                )
+            else:
+                blf.CAN_FD_MSG_64_STRUCT.pack_into(
+                    buffer,
+                    offset,
+                    1,
+                    raw_dlc,
+                    valid_bytes,
+                    0,
+                    0x3FF,
+                    0,
+                    fd_flags,
+                    *[0] * 8,
+                )
+                data_offset = offset + blf.CAN_FD_MSG_64_STRUCT.size
+                buffer[data_offset : data_offset + valid_bytes] = data
+        with can.BLFReader(file) as reader:
+            msg = next(iter(reader))
+        self.assertEqual(msg.is_fd, is_fd)
+        self.assertEqual(msg.dlc, dlc)
+        self.assertEqual(msg.data, bytearray(data))
 
     @parameterized.expand(
         (version, obj_type, payload.size)
@@ -2206,6 +2304,16 @@ class TestSqliteDatabaseFormat(ReaderWriterTest):
 
         self.assertMessagesEqual(self.original_messages, read_messages)
 
+    def test_stop_writes_all_buffered_messages(self):
+        """Messages beyond a full write buffer are written before stop() returns."""
+        count = 3 * can.SqliteWriter.MAX_BUFFER_SIZE_BEFORE_WRITES
+        with self.writer_constructor(self.test_file_name) as writer:
+            for i in range(count):
+                writer.on_message_received(can.Message(timestamp=i, arbitration_id=i))
+
+        with self.reader_constructor(self.test_file_name) as reader:
+            self.assertEqual([msg.arbitration_id for msg in reader], list(range(count)))
+
 
 class TestPrinter(unittest.TestCase):
     """Tests that can.Printer does not crash.
@@ -2466,6 +2574,55 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
             (msg,) = list(reader)
 
         self.assertEqual(msg.channel, channel)
+
+    @parameterized.expand(
+        [
+            # version, header, malformed line, valid line
+            (
+                "1.1",
+                "",
+                "1 0.000 Rx ZZZZ 1 AA",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "1.1",
+                "",
+                "1 0.000 Rx 0123 X AA",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "1.1",
+                "",
+                "1 0.000 Rx 0123 1 ZZ",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "1.1",
+                "",
+                "1 abc Rx 0123 1 AA",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "2.1",
+                ";$COLUMNS=N,O,T,B,I,d,R,L,D\n",
+                "1 0.000 DT 1 0123 Rx - 1 ABC",
+                "2 1.000 DT 1 0123 Rx - 1 AA",
+            ),
+            (
+                "2.1",
+                ";$COLUMNS=N,O,T,B,I,d,R,L\n",
+                "1 0.000 DT 1 0123 Rx - 1",
+                "2 1.000 DT 1 0123 Rx - 0",
+            ),
+        ]
+    )
+    def test_malformed_lines_are_skipped(self, version, header, bad, good):
+        trace = StringIO(
+            f";$FILEVERSION={version}\n;$STARTTIME=44548.0\n{header}{bad}\n{good}\n"
+        )
+        with can.TRCReader(trace) as reader:
+            messages = list(reader)
+        self.assertEqual([msg.arbitration_id for msg in messages], [0x123])
 
     def test_not_supported_version(self):
         with tempfile.NamedTemporaryFile(mode="w") as f:
