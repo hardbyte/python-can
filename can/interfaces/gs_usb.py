@@ -103,6 +103,10 @@ class GsUsbBus(can.BusABC):
             f_clock=self.gs_usb.device_capability.fclk_can,
             bitrate=bitrate,
             sample_point=87.5,
+            limits=can.BitTimingLimits(
+                brp_max=max(self.gs_usb.device_capability.fclk_can // bitrate, 1),
+                tseg1_max=16,
+            ),
         )
         props_seg = 1
         self.gs_usb.set_timing(
