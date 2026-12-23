@@ -372,6 +372,8 @@ def test_fd_opmode_uses_stdorext_and_stdandext_capabilities(
             {"can_id": 0x18FF0000, "can_mask": 0x1FFF0000, "extended": True},
             [(1, 0x31FE0000, 0x3FFE0000)],
         ),
+        # ID bits that the mask ignores must not reach the driver
+        ({"can_id": 0x20000123, "can_mask": 0}, [(0, 0x246, 0), (1, 0x246, 0)]),
     ],
 )
 def test_filter_goes_into_the_id_lists_it_applies_to(
