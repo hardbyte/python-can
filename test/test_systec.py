@@ -91,6 +91,73 @@ class SystecTest(unittest.TestCase):
         expected_args = ((self.bus._ucan._handle, 0, AMR_ALL, ACR_ALL),)
         self.assertEqual(ucan.UcanSetAcceptanceEx.call_args, expected_args)
 
+    def test_create_filter(self):
+        self.assertEqual(
+            ucanbus.UcanBus.create_filter(False, 0x12F, 0x120, True, False),
+            [
+                {
+                    "can_id": 0x120,
+                    "can_mask": 0x7F0,
+                    "extended": False,
+                    "rtr_only": True,
+                    "rtr_too": False,
+                }
+            ],
+        )
+
+    def test_single_filter_register_values(self):
+        create_filter = ucanbus.UcanBus.create_filter
+        for can_filter, amr, acr in (
+            # ID bits that the mask ignores must not reach the driver
+            (
+                {"can_id": 0x7FF, "can_mask": 0x7F0, "extended": False},
+                0x01FFFFFF,
+                0xFE000000,
+            ),
+            (
+                {"can_id": 0x12345678, "can_mask": 0x1FFF0000, "extended": True},
+                0x0007FFFF,
+                0x91A00000,
+            ),
+            ({"can_id": 0x123, "can_mask": 0x7FF}, AMR_ALL, ACR_ALL),
+            (
+                create_filter(False, 0x120, 0x12F, True, False)[0],
+                0x01EFFFFF,
+                0x24100000,
+            ),
+            (
+                create_filter(False, 0x120, 0x12F, False, False)[0],
+                0x01EFFFFF,
+                0x24000000,
+            ),
+        ):
+            with self.subTest(can_filter):
+                self.bus.set_filters([can_filter])
+                ucan.UcanSetAcceptanceEx.assert_called_with(
+                    self.bus._ucan._handle, 0, amr, acr
+                )
+
+    @patch("can.interfaces.systec.ucan.UcanServer.get_msg_pending")
+    @patch("can.interfaces.systec.ucan.UcanServer.read_can_msg")
+    def test_recv_checks_filters(self, mock_read_can_msg, mock_get_msg_pending):
+        mock_get_msg_pending.return_value = 1
+        single = [{"can_id": 0x123, "can_mask": 0x7FF, "extended": False}]
+        combined = ucanbus.UcanBus.create_filter(
+            False, 0x120, 0x12F, False, True
+        ) + ucanbus.UcanBus.create_filter(True, 0x200, 0x200, False, True)
+        for filters, can_id, frame_format, is_received in (
+            (single, 0x123, MsgFrameFormat.MSG_FF_STD, True),
+            # passes the driver: its upper 11 bits are 0x123
+            (single, 0x123 << 18, MsgFrameFormat.MSG_FF_EXT, False),
+            (combined, 0x12F, MsgFrameFormat.MSG_FF_STD, True),
+            (combined, 0x130, MsgFrameFormat.MSG_FF_STD, False),
+            (combined, 0x200, MsgFrameFormat.MSG_FF_EXT, True),
+        ):
+            with self.subTest(filters=filters, can_id=can_id):
+                self.bus.set_filters(filters)
+                mock_read_can_msg.return_value = ([CanMsg(can_id, frame_format)], 0)
+                self.assertEqual(self.bus.recv(timeout=0) is not None, is_received)
+
     @patch("can.interfaces.systec.ucan.UcanServer.write_can_msg")
     def test_send_extended(self, mock_write_can_msg):
         msg = can.Message(

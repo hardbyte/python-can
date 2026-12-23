@@ -68,10 +68,12 @@ Internals
 Message filtering
 ~~~~~~~~~~~~~~~~~
 
-The interface and driver supports only setting of one filter per channel. If one filter
-is requested, this is will be handled by the driver itself. If more than one filter is
-needed, these will be handled in Python code in the ``recv`` method. If a message does
-not match any of the filters, ``recv()`` will return None.
+The driver supports only one filter per channel and applies it to 11-bit and 29-bit
+identifiers alike. If one filter with an ``extended`` key is requested, it is set in the
+driver, and the ``recv`` method also checks every received message against it in Python
+code. If the filter has no ``extended`` key or more than one filter is needed, filtering is
+done in Python code only. A message that does not match any of the filters is skipped, and
+``recv()`` returns None if no matching message arrives before the timeout.
 
 Periodic tasks
 ~~~~~~~~~~~~~~
