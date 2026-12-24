@@ -22,6 +22,11 @@ log = logging.getLogger("can.io.sqlite")
 _MessageTuple: TypeAlias = "tuple[float, int, bool, bool, bool, int, memoryview[int]]"
 
 
+def _quote_identifier(identifier: str) -> str:
+    """Quote a SQLite identifier, escaping embedded double quotes."""
+    return '"' + identifier.replace('"', '""') + '"'
+
+
 class SqliteReader(MessageReader):
     """
     Reads recorded CAN messages from a simple SQL database.
@@ -56,7 +61,9 @@ class SqliteReader(MessageReader):
         self.table_name = table_name
 
     def __iter__(self) -> Generator[Message, None, None]:
-        for frame_data in self._cursor.execute(f"SELECT * FROM {self.table_name}"):
+        for frame_data in self._cursor.execute(
+            f"SELECT * FROM {_quote_identifier(self.table_name)}"
+        ):
             yield SqliteReader._assemble_message(frame_data)
 
     @staticmethod
@@ -74,7 +81,9 @@ class SqliteReader(MessageReader):
 
     def __len__(self) -> int:
         # this might not run in constant time
-        result = self._cursor.execute(f"SELECT COUNT(*) FROM {self.table_name}")
+        result = self._cursor.execute(
+            f"SELECT COUNT(*) FROM {_quote_identifier(self.table_name)}"
+        )
         return int(result.fetchone()[0])
 
     def read_all(self) -> Iterator[Message]:
@@ -82,7 +91,9 @@ class SqliteReader(MessageReader):
 
         :rtype: Generator[can.Message]
         """
-        result = self._cursor.execute(f"SELECT * FROM {self.table_name}").fetchall()
+        result = self._cursor.execute(
+            f"SELECT * FROM {_quote_identifier(self.table_name)}"
+        ).fetchall()
         return (SqliteReader._assemble_message(frame) for frame in result)
 
     def stop(self) -> None:
@@ -158,13 +169,15 @@ class SqliteWriter(MessageWriter, BufferedReader):
         self.table_name = table_name
         self._db_filename = file
         self._stop_running_event = threading.Event()
+        self._writer_error: Exception | None = None
+        self._insert_template = (
+            f"INSERT INTO {_quote_identifier(self.table_name)} "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"
+        )
         self._writer_thread = threading.Thread(target=self._db_writer_thread)
         self._writer_thread.start()
         self.num_frames = 0
         self.last_write = time.time()
-        self._insert_template = (
-            f"INSERT INTO {self.table_name} VALUES (?, ?, ?, ?, ?, ?, ?)"
-        )
 
     @staticmethod
     def _create_db(file: StringPathLike, table_name: str) -> sqlite3.Connection:
@@ -176,9 +189,10 @@ class SqliteWriter(MessageWriter, BufferedReader):
         """
         log.debug("Creating sqlite database")
         conn = sqlite3.connect(file)
-
-        # create table structure
-        conn.cursor().execute(f"""CREATE TABLE IF NOT EXISTS {table_name}
+        try:
+            # create table structure
+            conn.cursor().execute(
+                f"""CREATE TABLE IF NOT EXISTS {_quote_identifier(table_name)}
             (
               ts REAL,
               arbitration_id INTEGER,
@@ -187,15 +201,19 @@ class SqliteWriter(MessageWriter, BufferedReader):
               error INTEGER,
               dlc INTEGER,
               data BLOB
-            )""")
-        conn.commit()
+            )"""
+            )
+            conn.commit()
+        except Exception:
+            conn.close()
+            raise
 
         return conn
 
     def _db_writer_thread(self) -> None:
-        conn = SqliteWriter._create_db(self._db_filename, self.table_name)
-
+        conn: sqlite3.Connection | None = None
         try:
+            conn = SqliteWriter._create_db(self._db_filename, self.table_name)
             while True:
                 messages: list[_MessageTuple] = []  # reset buffer
 
@@ -238,8 +256,12 @@ class SqliteWriter(MessageWriter, BufferedReader):
                 if self._stop_running_event.is_set() and self.buffer.empty():
                     break
 
+        except Exception as exc:  # re-raised in stop()
+            self._writer_error = exc
+            log.exception("Sqlite writer thread failed")
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
             log.info("Stopped sqlite writer after writing %d messages", self.num_frames)
 
     def stop(self) -> None:
@@ -249,3 +271,5 @@ class SqliteWriter(MessageWriter, BufferedReader):
         BufferedReader.stop(self)
         self._stop_running_event.set()
         self._writer_thread.join()
+        if self._writer_error is not None:
+            raise self._writer_error
