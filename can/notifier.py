@@ -230,13 +230,24 @@ class Notifier(AbstractContextManager["Notifier"]):
             elif self._loop:
                 # reader is a file descriptor
                 self._loop.remove_reader(reader)
-        for listener in tuple(self.listeners):
-            if hasattr(listener, "stop"):
-                listener.stop()
+        first_error: Exception | None = None
+        try:
+            for listener in tuple(self.listeners):
+                if hasattr(listener, "stop"):
+                    try:
+                        listener.stop()
+                    except Exception as exc:
+                        if first_error is None:
+                            first_error = exc
+                        else:
+                            logger.exception("stopping listener %r failed", listener)
+        finally:
+            # remove bus from registry
+            for bus in self._bus_list:
+                Notifier._registry.unregister(bus, self)
 
-        # remove bus from registry
-        for bus in self._bus_list:
-            Notifier._registry.unregister(bus, self)
+        if first_error is not None:
+            raise first_error
 
     def _rx_thread(self, bus: BusABC) -> None:
         # determine message handling callable early, not inside while loop
