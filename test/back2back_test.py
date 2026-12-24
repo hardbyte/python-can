@@ -8,6 +8,7 @@ import random
 import socket
 import unittest
 from multiprocessing.dummy import Pool as ThreadPool
+from threading import Event
 from time import sleep, time
 from unittest.mock import patch
 
@@ -444,6 +445,31 @@ class TestThreadSafeBus(Back2BackTestCase):
         sender_pool.join()
         receiver_pool.close()
         receiver_pool.join()
+
+    def test_iteration_waits_for_recv(self):
+        """A for loop over the bus takes the receive lock, like recv()."""
+        first_entered, release_first = Event(), Event()
+        calls = []
+
+        def observed_recv(timeout):
+            calls.append(timeout)
+            first_entered.set()
+            release_first.wait(5)
+            return can.Message(), True
+
+        receivers = ThreadPool(2)
+        wrapped_bus = self.bus2.__wrapped__
+        with patch.object(wrapped_bus, "_recv_internal", side_effect=observed_recv):
+            first = receivers.apply_async(self.bus2.recv)
+            self.assertTrue(first_entered.wait(5))
+            second = receivers.apply_async(next, (iter(self.bus2),))
+            sleep(0.1)
+            self.assertEqual(len(calls), 1)
+            release_first.set()
+            self.assertIsNotNone(first.get(5))
+            self.assertIsNotNone(second.get(5))
+        receivers.close()
+        receivers.join()
 
     def test_state_while_recv_blocks(self):
         """Reading state and protocol does not wait for a blocked recv() (#1891)."""
