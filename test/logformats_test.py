@@ -1654,6 +1654,15 @@ class TestCanutilsFileFormat(ReaderWriterTest):
         for actual, wanted in zip(messages, expected):
             self.assertTrue(wanted.equals(actual), f"{actual!r} != {wanted!r}")
 
+    def test_read_odd_length_data(self):
+        # a trailing nibble is not a byte: "ABC" must not become AB 0C
+        with open(self.test_file_name, "w", encoding="ascii") as file:
+            file.write("(1.000000) can0 123#ABC R\n")
+
+        with can.CanutilsLogReader(self.test_file_name) as reader:
+            with self.assertRaises(ValueError):
+                list(reader)
+
     @parameterized.expand(
         [("123#1122_C",), ("123##0R8_C",), ("123##01122334455667788_C",)]
     )
