@@ -199,3 +199,37 @@ def test_set_filters_write_error() -> None:
     port.write(bytes([0xAA, 0xC1, 0x23, 0x01, 0xFF, 0x55]))
     assert bus.recv(0) is None
     bus.shutdown()
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        can.Message(arbitration_id=0x123, is_fd=True, data=[1, 2]),
+        can.Message(arbitration_id=0x123, is_fd=True, data=bytes(16)),
+        can.Message(arbitration_id=0x123, is_fd=True, data=bytes(32)),
+        can.Message(arbitration_id=0x123, is_fd=True, data=bytes(64)),
+        can.Message(arbitration_id=0x123, data=bytes(12), check=False),
+        can.Message(arbitration_id=0x123, is_remote_frame=True, dlc=9, check=False),
+    ],
+)
+def test_send_fd_and_oversized_dlc_rejected(msg: can.Message) -> None:
+    """
+    Test Scope:
+        Rejection of CAN FD frames and frames with DLC > 8 on send.
+    Preconditions:
+        A SeeedBus on a loopback serial port.
+    Events:
+        Call send() with a CAN FD frame or a frame with DLC > 8.
+    Evaluate:
+        CanOperationError is raised and nothing is written to the serial port.
+    """
+    port = serial_for_url("loop://", timeout=0)
+    with patch(
+        "can.interfaces.seeedstudio.seeedstudio.serial.Serial", return_value=port
+    ):
+        bus = SeeedBus("port")
+    port.read(20)  # discard init frame
+    with pytest.raises(can.CanOperationError):
+        bus.send(msg)
+    assert port.read(100) == b""
+    bus.shutdown()
