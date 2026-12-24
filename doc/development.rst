@@ -112,22 +112,29 @@ Step-by-Step Contribution Guide
 
       # Upgrade pip and install python-can in editable mode with development dependencies
       python -m pip install --upgrade pip
-      pip install -e .[dev]
+      pip install -e . --group dev
 
       # Run your script
       python snippet.py
 
    **Modern method (uv):**
 
-   With `uv`, you can run your script directly:
+   Create the environment once, then run your script in it:
 
    .. code-block:: shell
 
-      uv run snippet.py
+      # Create a new virtual environment
+      uv venv
 
-   When ``uv run ...`` is called inside a project, 
-   `uv` automatically sets up the environment and symlinks local packages. 
-   No editable install is needed—changes to your code are reflected immediately.
+      # Install python-can in editable mode with development dependencies
+      uv pip install -e . --group dev
+
+      # Run your script
+      uv run --no-project snippet.py
+
+   The ``--no-project`` option is needed because ``uv run`` otherwise resolves all optional
+   dependencies, and some of them conflict with the local project. For example, ``rp1210``
+   requires python-can 4.3.
 
 3. **Make Your Changes**
 
