@@ -174,6 +174,8 @@ Implements basic support for the TRC file format.
 .. note::
    Comments and contributions are welcome on what file versions might be relevant.
 
+.. note:: TRCWriter does not support the append mode.
+
 .. autoclass:: can.TRCWriter
     :show-inheritance:
     :members:
