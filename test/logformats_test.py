@@ -2575,6 +2575,55 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
 
         self.assertEqual(msg.channel, channel)
 
+    @parameterized.expand(
+        [
+            # version, header, malformed line, valid line
+            (
+                "1.1",
+                "",
+                "1 0.000 Rx ZZZZ 1 AA",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "1.1",
+                "",
+                "1 0.000 Rx 0123 X AA",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "1.1",
+                "",
+                "1 0.000 Rx 0123 1 ZZ",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "1.1",
+                "",
+                "1 abc Rx 0123 1 AA",
+                "2 1.000 Rx 0123 1 AA",
+            ),
+            (
+                "2.1",
+                ";$COLUMNS=N,O,T,B,I,d,R,L,D\n",
+                "1 0.000 DT 1 0123 Rx - 1 ABC",
+                "2 1.000 DT 1 0123 Rx - 1 AA",
+            ),
+            (
+                "2.1",
+                ";$COLUMNS=N,O,T,B,I,d,R,L\n",
+                "1 0.000 DT 1 0123 Rx - 1",
+                "2 1.000 DT 1 0123 Rx - 0",
+            ),
+        ]
+    )
+    def test_malformed_lines_are_skipped(self, version, header, bad, good):
+        trace = StringIO(
+            f";$FILEVERSION={version}\n;$STARTTIME=44548.0\n{header}{bad}\n{good}\n"
+        )
+        with can.TRCReader(trace) as reader:
+            messages = list(reader)
+        self.assertEqual([msg.arbitration_id for msg in messages], [0x123])
+
     def test_not_supported_version(self):
         with tempfile.NamedTemporaryFile(mode="w") as f:
             with self.assertRaises(NotImplementedError):
