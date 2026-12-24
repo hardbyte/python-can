@@ -1,0 +1,1 @@
+Fixed the Seeed Studio interface accepting CAN FD frames and frames with a DLC above 8 when sending, which silently set the RTR or extended-ID flag bits, dropped the FD flag, or raised ``ValueError``. They are now rejected with ``CanOperationError``.

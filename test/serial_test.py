@@ -182,6 +182,20 @@ class SimpleSerialTestBase(ComparingMessagesTestCase):
             msg_receive = self.bus.recv()
             self.assertMessageEqual(msg, msg_receive)
 
+    def test_send_fd_and_oversized_dlc_rejected(self):
+        """
+        Test that CAN FD frames and frames with DLC > 8 raise CanOperationError.
+        """
+        for msg in (
+            can.Message(arbitration_id=0x123, is_fd=True, data=[1, 2]),
+            can.Message(arbitration_id=0x123, is_fd=True, data=bytes(12)),
+            can.Message(arbitration_id=0x123, data=bytes(12), check=False),
+            can.Message(arbitration_id=0x123, is_remote_frame=True, dlc=9, check=False),
+        ):
+            with self.subTest(is_fd=msg.is_fd, dlc=msg.dlc, rtr=msg.is_remote_frame):
+                with self.assertRaises(can.CanOperationError):
+                    self.bus.send(msg)
+
     def test_when_no_fileno(self):
         """
         Tests for the fileno method catching the missing pyserial implementeation on the Windows platform
