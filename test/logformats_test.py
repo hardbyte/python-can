@@ -12,6 +12,8 @@ comments.
 TODO: correctly set preserves_channel and adds_default_channel
 """
 
+import codecs
+import gzip
 import locale
 import logging
 import os
@@ -1647,12 +1649,20 @@ class TestCsvFileFormat(ReaderWriterTest):
             adds_default_channel=None,
         )
 
-    @parameterized.expand(product((".csv", ".csv.gz"), (False, True)))
-    def test_append_to_new_or_empty_file(self, suffix, exists):
+    @parameterized.expand(
+        [
+            (".csv", None),
+            (".csv", b""),
+            (".csv.gz", None),
+            (".csv.gz", b""),
+            (".csv.gz", gzip.compress(b"")),
+        ]
+    )
+    def test_append_to_new_or_empty_file(self, suffix, content):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / f"log{suffix}"
-            if exists:
-                path.touch()
+            if content is not None:
+                path.write_bytes(content)
             for arbitration_ids in ((), (1,), (2, 3)):
                 with can.Logger(path, append=True) as writer:
                     for arbitration_id in arbitration_ids:
@@ -1661,20 +1671,46 @@ class TestCsvFileFormat(ReaderWriterTest):
                 self.assertEqual([msg.arbitration_id for msg in reader], [1, 2, 3])
 
     def test_append_to_file_object(self):
-        with open(self.test_file_name, "w") as file:
-            file.write("own header, still buffered\n")
-            can.CSVWriter(file, append=True)
-        with open(self.test_file_name) as file:
-            self.assertEqual(file.read(), "own header, still buffered\n")
+        for opener in (open, gzip.open):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "log"
+                with opener(path, "at") as file:
+                    file.write("own header, still buffered\n")
+                    can.CSVWriter(file, append=True)
+                with opener(path, "rt") as file:
+                    self.assertEqual(file.read(), "own header, still buffered\n")
 
-        # without a file on disk, only the append flag decides
         for append in (False, True):
             text = StringIO()
             can.CSVWriter(text, append=append)
-            self.assertEqual(text.getvalue() == "", append)
-        write_only = Mock(spec=["write"])
-        can.CSVWriter(write_only, append=True)
-        write_only.write.assert_not_called()
+            self.assertTrue(text.getvalue().startswith("timestamp,"))
+        encoded = codecs.getwriter("utf-8")(BytesIO())  # its seek() returns None
+        can.CSVWriter(encoded, append=True)
+        self.assertTrue(encoded.getvalue().startswith(b"timestamp,"))
+
+        for position in (0, os.SEEK_END):
+            text = StringIO("own header\n")
+            text.seek(0, position)
+            can.CSVWriter(text, append=True)(can.Message())
+            lines = text.getvalue().splitlines()
+            self.assertEqual(lines[0], "own header")
+            self.assertEqual(len(lines), 2)
+
+        text = StringIO("own header\n")
+        text.seek(0, os.SEEK_END)
+        can.CSVWriter(text, append=False)
+        self.assertIn("timestamp,", text.getvalue())
+
+        pipe = Mock(spec=["write", "seek"], **{"seek.side_effect": OSError})
+        for unknown in (pipe, Mock(spec=["write"])):
+            can.CSVWriter(unknown, append=True)
+            unknown.write.assert_not_called()
+
+    def test_append_to_damaged_gzip_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "log.csv.gz"
+            path.write_bytes(gzip.compress(b"")[:10] + b"\xff")
+            can.Logger(path, append=True).stop()
 
 
 @unittest.skipIf(asammdf is None, "MF4 is unavailable")

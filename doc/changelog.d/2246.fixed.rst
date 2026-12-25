@@ -1,2 +1,2 @@
-Fixed ``CSVWriter`` with ``append=True`` (``can.logger --append``) not writing the header line to a new or empty file, so that
-``CSVReader`` skipped the first message.
+Fixed ``CSVWriter`` with ``append=True`` (``can.logger --append``) not writing the header line to a file without content, including a
+``StringIO`` and a ``.csv.gz`` file that holds no text, so that ``CSVReader`` skipped the first message.

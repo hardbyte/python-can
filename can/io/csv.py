@@ -9,7 +9,6 @@ TODO: This module could use https://docs.python.org/2/library/csv.html#module-cs
       of a CSV file.
 """
 
-import os
 from base64 import b64decode, b64encode
 from collections.abc import Generator
 from typing import Any, TextIO
@@ -100,22 +99,15 @@ class CSVWriter(TextIOMessageWriter):
                      write mode, not binary write mode.
         :param bool append: if set to `True` messages are appended to
                             the file and a header line is only written if
-                            the file on disk is new or empty, else the
+                            the file has no content yet, else the
                             file is truncated and starts with a newly
                             written header line
         """
         super().__init__(file, mode="a" if append else "w")
 
         # Write a header row
-        if not append or self._is_file_empty():
+        if not append or self._is_empty():
             self.file.write("timestamp,arbitration_id,extended,remote,error,dlc,data\n")
-
-    def _is_file_empty(self) -> bool:
-        try:
-            # size first: tell() flushes the gzip header, and is 0 for any gzip file in append mode
-            return os.fstat(self.file.fileno()).st_size == 0 and self.file.tell() == 0
-        except (AttributeError, OSError):
-            return False  # e.g. StringIO or a pipe
 
     def on_message_received(self, msg: Message) -> None:
         row = ",".join(

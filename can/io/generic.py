@@ -6,8 +6,10 @@ to various file formats.
     specific file format handling.
 """
 
+import gzip
 import locale
 import os
+import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from contextlib import AbstractContextManager
@@ -139,6 +141,24 @@ class TextIOMessageWriter(FileIOMessageWriter[TextIO | TextIOWrapper], ABC):
             self.file = Path(file).open(mode=mode, encoding=encoding)  # noqa: SIM115
         else:
             self.file = file
+
+    def _is_empty(self) -> bool:
+        """Check for existing text; False if that is unknown."""
+        try:
+            buffer = getattr(self.file, "buffer", None)
+            if isinstance(buffer, gzip.GzipFile):
+                if not os.path.isfile(buffer.name):
+                    return False  # e.g. a named pipe
+                self.file.flush()
+                # a gzip file opened for writing does not know its earlier text
+                with gzip.open(buffer.name) as file:
+                    return not file.read(1)
+            self.file.seek(0, os.SEEK_END)
+            return self.file.tell() == 0
+        except EOFError:
+            return True  # nothing but an unfinished gzip header
+        except (AttributeError, OSError, zlib.error):
+            return False  # e.g. a pipe
 
 
 class BinaryIOMessageWriter(FileIOMessageWriter[BinaryIO | BufferedIOBase], ABC):
