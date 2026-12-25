@@ -5,6 +5,7 @@ in the recorded order and time intervals.
 """
 
 import gzip
+import math
 import pathlib
 import time
 from collections.abc import Generator, Iterable
@@ -168,6 +169,7 @@ class MessageSync:
         t_wakeup = playback_start_time = time.perf_counter()
         recorded_start_time = None
         t_skipped = 0.0
+        t_yield = -math.inf
 
         for message in self.raw_messages:
             # Work out the correct wait time
@@ -187,7 +189,14 @@ class MessageSync:
                 t_skipped += sleep_period - self.skip
                 sleep_period = self.skip
 
+            if self.timestamps:
+                # not part of the recorded inactivity, so "skip" does not apply
+                sleep_period = max(
+                    sleep_period, t_yield + self.gap - time.perf_counter()
+                )
+
             if sleep_period > 1e-4:
                 time.sleep(sleep_period)
 
+            t_yield = time.perf_counter()
             yield message

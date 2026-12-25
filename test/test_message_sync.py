@@ -114,5 +114,23 @@ def test_gap(timestamp_1, timestamp_2):
     assert messages == collected
 
 
+@skip_on_unreliable_platforms
+@pytest.mark.parametrize("skip", [0.0, 0.01])
+def test_gap_with_timestamps(skip):
+    """The gap is also the minimum time between messages that follow their timestamps."""
+    messages = [Message(arbitration_id=i, timestamp=0.0) for i in range(3)]
+    sync = MessageSync(messages, gap=0.1, skip=skip)
+
+    gc.disable()
+    before = time.perf_counter()
+    collected = list(sync)
+    after = time.perf_counter()
+    gc.enable()
+    took = after - before
+
+    assert 0.195 <= took < 0.2 + inc(0.02)
+    assert messages == collected
+
+
 if __name__ == "__main__":
     unittest.main()
