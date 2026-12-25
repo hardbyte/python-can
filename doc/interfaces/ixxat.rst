@@ -48,11 +48,13 @@ Filtering
 ---------
 
 The CAN filters act as an allow list in IXXAT implementation, that is if you
-supply a non-empty filter list you must explicitly state EVERY frame you want
-to receive (including RTR field).
-The can_id/mask must be specified according to IXXAT behaviour, that is
-bit 0 of can_id/mask parameters represents the RTR field in CAN frame. See IXXAT
-VCI documentation, section "Message filters" for more info.
+supply a non-empty filter list, only frames that match one of the filters are
+received. ``can_id`` and ``can_mask`` are given as described in
+:meth:`can.BusABC.set_filters`. The backend shifts them into the IXXAT layout,
+where bit 0 is the RTR field, and leaves that bit unmasked, so remote frames pass
+the same filters as data frames. A filter with an ``extended`` key is installed for
+that identifier type only, a filter without it for both 11-bit and 29-bit
+identifiers. See IXXAT VCI documentation, section "Message filters" for more info.
 
 List available devices
 ----------------------

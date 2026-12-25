@@ -1,0 +1,1 @@
+Fixed :class:`~can.interfaces.ixxat.IXXATBus` dropping 29-bit frames that a receive filter without an ``extended`` key accepts: such a filter is now installed in both the 11-bit and the 29-bit ID filter list, as :meth:`~can.BusABC.set_filters` describes, and each list only gets identifier bits of its own length, as the VCI driver requires.

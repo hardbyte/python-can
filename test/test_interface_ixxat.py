@@ -122,7 +122,7 @@ def message(backend, kind, tick=0, first_byte=0, identifier=0):
 def open_bus(monkeypatch, backend):
     buses = []
 
-    def create(startup=(), duration=0.25):
+    def create(startup=(), duration=0.25, **bus_kwargs):
         pending = deque(startup)
         library = Mock()
 
@@ -147,7 +147,7 @@ def open_bus(monkeypatch, backend):
         clock.time.side_effect = [1_790_000_000.0, 1_790_000_000.0 + duration]
         monkeypatch.setattr(backend, "_canlib", library)
         monkeypatch.setattr(backend, "time", clock)
-        bus = backend.IXXATBus(channel=0)
+        bus = backend.IXXATBus(channel=0, **bus_kwargs)
         buses.append(bus)
         return bus, pending
 
@@ -354,6 +354,41 @@ def test_fd_opmode_uses_stdorext_and_stdandext_capabilities(
         assert f"[extended={extended}]" in caplog.text
     else:
         assert warning_text not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("can_filter", "added"),
+    [
+        # BusABC.set_filters: without "extended" a filter matches both ID types
+        ({"can_id": 0x123, "can_mask": 0x7FF}, [(0, 0x246, 0xFFE), (1, 0x246, 0xFFE)]),
+        # no 11-bit ID can match, and the 11-bit list takes 12 bits only
+        ({"can_id": 0x18FF0000, "can_mask": 0x1FFF0000}, [(1, 0x31FE0000, 0x3FFE0000)]),
+        ({"can_id": 0x123, "can_mask": 0x7FF, "extended": False}, [(0, 0x246, 0xFFE)]),
+        (
+            {"can_id": 0x123, "can_mask": 0x1FFFFFFF, "extended": False},
+            [(0, 0x246, 0xFFE)],
+        ),
+        (
+            {"can_id": 0x18FF0000, "can_mask": 0x1FFF0000, "extended": True},
+            [(1, 0x31FE0000, 0x3FFE0000)],
+        ),
+        # ID bits that the mask ignores must not reach the driver
+        ({"can_id": 0x20000123, "can_mask": 0}, [(0, 0x246, 0), (1, 0x246, 0)]),
+    ],
+)
+def test_filter_goes_into_the_id_lists_it_applies_to(
+    backend, open_bus, can_filter, added
+):
+    open_bus(can_filters=[can_filter])
+    library = backend._canlib
+    # Both acceptance filters start closed, so only registered IDs pass.
+    closed = [call.args[1:] for call in library.canControlSetAccFilter.call_args_list]
+    assert closed == [
+        (extended, constants.CAN_ACC_CODE_NONE, constants.CAN_ACC_MASK_NONE)
+        for extended in (0, 1)
+    ]
+    calls = library.canControlAddFilterIds.call_args_list
+    assert [call.args[1:] for call in calls] == added
 
 
 if __name__ == "__main__":
