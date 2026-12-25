@@ -43,9 +43,8 @@ This interface also supports :meth:`~can.detect_available_configs`.
 .. code-block:: python
 
     import can
-    import can.interfaces.socketcand
 
-    cfg = can.interfaces.socketcand._detect_available_configs()
+    cfg = can.detect_available_configs("socketcand")
     if cfg:
         bus = can.Bus(**cfg[0])
 
