@@ -12,6 +12,8 @@ comments.
 TODO: correctly set preserves_channel and adds_default_channel
 """
 
+import codecs
+import gzip
 import locale
 import logging
 import os
@@ -27,7 +29,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO, StringIO
 from itertools import product, zip_longest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from parameterized import parameterized
 
@@ -1680,6 +1682,77 @@ class TestCsvFileFormat(ReaderWriterTest):
             preserves_channel=False,
             adds_default_channel=None,
         )
+
+    @parameterized.expand(
+        [
+            (".csv", None),
+            (".csv", b""),
+            (".csv.gz", None),
+            (".csv.gz", b""),
+            (".csv.gz", gzip.compress(b"")),
+        ]
+    )
+    def test_append_to_new_or_empty_file(self, suffix, content):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"log{suffix}"
+            if content is not None:
+                path.write_bytes(content)
+            for arbitration_ids in ((), (1,), (2, 3)):
+                with can.Logger(path, append=True) as writer:
+                    for arbitration_id in arbitration_ids:
+                        writer(can.Message(arbitration_id=arbitration_id))
+            with can.LogReader(path) as reader:
+                self.assertEqual([msg.arbitration_id for msg in reader], [1, 2, 3])
+
+    def test_append_to_file_object(self):
+        for opener in (open, gzip.open):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "log"
+                with opener(path, "at") as file:
+                    file.write("own header, still buffered\n")
+                    can.CSVWriter(file, append=True)
+                with opener(path, "rt") as file:
+                    self.assertEqual(file.read(), "own header, still buffered\n")
+
+        for append in (False, True):
+            text = StringIO()
+            can.CSVWriter(text, append=append)
+            self.assertTrue(text.getvalue().startswith("timestamp,"))
+        encoded = codecs.getwriter("utf-8")(BytesIO())  # its seek() returns None
+        can.CSVWriter(encoded, append=True)
+        self.assertTrue(encoded.getvalue().startswith(b"timestamp,"))
+
+        for position in (0, os.SEEK_END):
+            text = StringIO("own header\n")
+            text.seek(0, position)
+            can.CSVWriter(text, append=True)(can.Message())
+            lines = text.getvalue().splitlines()
+            self.assertEqual(lines[0], "own header")
+            self.assertEqual(len(lines), 2)
+
+        text = StringIO("own header\n")
+        text.seek(0, os.SEEK_END)
+        can.CSVWriter(text, append=False)
+        self.assertIn("timestamp,", text.getvalue())
+
+        pipe = Mock(spec=["write", "seek"], **{"seek.side_effect": OSError})
+        for unknown in (pipe, Mock(spec=["write"])):
+            can.CSVWriter(unknown, append=True)
+            unknown.write.assert_not_called()
+
+    @parameterized.expand(
+        [
+            (gzip.compress(b"")[:10] + b"\xff",),  # invalid data
+            (gzip.compress(b"")[:10],),  # truncated
+            (b"not gzip",),
+        ]
+    )
+    def test_append_to_damaged_gzip_file(self, content):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "log.csv.gz"
+            path.write_bytes(content)
+            can.Logger(path, append=True).stop()
+            self.assertTrue(path.read_bytes().startswith(content))
 
 
 @unittest.skipIf(asammdf is None, "MF4 is unavailable")

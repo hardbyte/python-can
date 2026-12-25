@@ -1,0 +1,2 @@
+Fixed ``CSVWriter`` with ``append=True`` (``can.logger --append``) not writing the header line to a file or ``StringIO`` without
+content, so that ``CSVReader`` skipped the first message. ``can.Logger`` treats a ``.csv.gz`` file that holds no text as empty, too.
