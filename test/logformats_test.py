@@ -2596,6 +2596,22 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
             (read_msg,) = list(reader)
         self.assertAlmostEqual(read_msg.timestamp, msg.timestamp, delta=0.001)
 
+    def test_write_out_of_order_timestamps(self):
+        messages = [
+            can.Message(timestamp=100.5, arbitration_id=0x100, data=[1], channel=0),
+            can.Message(timestamp=100.2, arbitration_id=0x101, data=[2], channel=1),
+            can.Message(timestamp=100.8, arbitration_id=0x102, data=[3], channel=0),
+        ]
+        with can.TRCWriter(self.test_file_name) as writer:
+            for msg in messages:
+                writer.on_message_received(msg)
+
+        with open(self.test_file_name, encoding="utf-8") as file:
+            offsets = [
+                float(line.split()[1]) for line in file if not line.startswith(";")
+            ]
+        self.assertEqual(offsets, [0.0, 0.0, 300.0])
+
 
 class TestTrcFileFormatV1_0(TestTrcFileFormatBase):
     """Tests can.TRCWriter and can.TRCReader with file version 1.0"""

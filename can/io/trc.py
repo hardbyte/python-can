@@ -317,6 +317,7 @@ class TRCWriter(TextIOMessageWriter):
         self.header_written = False
         self.msgnr = 0
         self.first_timestamp: float | None = None
+        self.last_timestamp: float = 0.0
         self.file_version = TRCFileVersion.V2_1
         self._msg_fmt_string = self.FORMAT_MESSAGE_V1_0
         self._format_message = self._format_message_init
@@ -382,7 +383,7 @@ class TRCWriter(TextIOMessageWriter):
             raise ValueError
         serialized = self._msg_fmt_string.format(
             msgnr=self.msgnr,
-            time=(msg.timestamp - self.first_timestamp) * 1000,
+            time=(self.last_timestamp - self.first_timestamp) * 1000,
             type=self._message_type(msg),
             channel=channel,
             id=arb_id,
@@ -450,8 +451,10 @@ class TRCWriter(TextIOMessageWriter):
 
         # the first written message also sets $STARTTIME
         if self.first_timestamp is None:
-            self.first_timestamp = msg.timestamp
+            self.first_timestamp = self.last_timestamp = msg.timestamp or 0.0
+        elif msg.timestamp is not None and msg.timestamp > self.last_timestamp:
+            self.last_timestamp = msg.timestamp
 
         serialized = self._format_message(msg, channel)
         self.msgnr += 1
-        self.log_event(serialized, msg.timestamp)
+        self.log_event(serialized, self.last_timestamp)
