@@ -104,6 +104,20 @@ class NotifierTest(unittest.TestCase):
                 notifier.stop()
                 self.assertTrue(notifier.stopped)
 
+    def test_pause_and_resume(self):
+        with can.Bus("test", interface="virtual", receive_own_messages=True) as bus:
+            reader = can.BufferedReader()
+            with can.Notifier(bus, [reader], 0.1) as notifier:
+                notifier.pause()
+                bus.send(can.Message(arbitration_id=1))
+                self.assertIsNone(reader.get_message(0.2))
+
+                notifier.resume()
+                bus.send(can.Message(arbitration_id=2))
+                msg = reader.get_message(1)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.arbitration_id, 2)
+
     def test_registry(self):
         with can.Bus("test", interface="virtual", receive_own_messages=True) as bus:
             reader = can.BufferedReader()

@@ -1,0 +1,1 @@
+Added ``Notifier.pause()`` and ``Notifier.resume()`` to discard incoming messages without stopping the listeners.

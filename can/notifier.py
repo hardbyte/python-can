@@ -159,6 +159,7 @@ class Notifier(AbstractContextManager["Notifier"]):
         self.exception: Exception | None = None
 
         self._stopped = False
+        self._paused = False
         self._lock = threading.Lock()
 
         self._readers: list[int | threading.Thread] = []
@@ -238,6 +239,21 @@ class Notifier(AbstractContextManager["Notifier"]):
         for bus in self._bus_list:
             Notifier._registry.unregister(bus, self)
 
+    def pause(self) -> None:
+        """Discard incoming messages until :meth:`~can.Notifier.resume` is called.
+
+        The notifier keeps reading from the bus, so the receive buffer does not
+        overflow. Listeners are not stopped and can still receive bus errors.
+        """
+        self._paused = True
+
+    def resume(self) -> None:
+        """Pass incoming messages to the listeners again after :meth:`~can.Notifier.pause`.
+
+        Messages that were received while paused are not delivered.
+        """
+        self._paused = False
+
     def _rx_thread(self, bus: BusABC) -> None:
         # determine message handling callable early, not inside while loop
         if self._loop:
@@ -280,6 +296,8 @@ class Notifier(AbstractContextManager["Notifier"]):
                 self._on_message_received(msg)
 
     def _on_message_received(self, msg: Message) -> None:
+        if self._paused:
+            return
         for callback in tuple(self.listeners):
             if self._stopped:
                 return
