@@ -30,6 +30,7 @@ from can.interfaces.socketcan.constants import (
 from can.interfaces.socketcan.socketcan import (
     RECEIVED_TIMESTAMP_STRUCT,
     BcmMsgHead,
+    CyclicSendTask,
     SocketcanBus,
     bcm_header_factory,
     bind_socket,
@@ -371,6 +372,25 @@ class SocketCANTest(unittest.TestCase):
         self.assertEqual(0, result.ival2_tv_usec)
         self.assertEqual(can_id, result.can_id)
         self.assertEqual(1, result.nframes)
+
+    def test_cyclic_send_task_count(self):
+        for duration, period, count in [
+            (0.3, 0.1, 3),
+            (0.6, 0.2, 3),
+            (0.29, 0.01, 29),
+            (1, 1 / 60, 60),
+            (0.25, 0.1, 2),
+            (0.05, 0.1, 1),
+            (None, 0.1, 0),
+        ]:
+            with self.subTest(duration=duration, period=period):
+                bcm_socket = Mock()
+                task = CyclicSendTask(
+                    bcm_socket, 1, can.Message(), period, duration, autostart=False
+                )
+                task.start()
+                (command,) = bcm_socket.send.call_args.args
+                self.assertEqual(count, BcmMsgHead.from_buffer_copy(command).count)
 
     def test_build_bcm_update_header(self):
         can_id = 0x401
