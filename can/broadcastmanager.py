@@ -124,6 +124,13 @@ class LimitedDurationCyclicSendTaskABC(CyclicSendTaskABC, abc.ABC):
         self.duration = duration
         self.end_time: float | None = None
 
+    def _get_message_count(self) -> int:
+        """Return the number of messages to send, or 0 if no duration is set."""
+        if not self.duration:
+            return 0
+        # round first, because e.g. 0.3 / 0.1 is 2.9999999999999996
+        return max(1, int(round(self.duration / self.period, 6)))
+
 
 class RestartableCyclicTaskABC(CyclicSendTaskABC, abc.ABC):
     """Adds support for restarting a stopped cyclic task"""

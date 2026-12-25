@@ -923,7 +923,7 @@ class CyclicSendTask(LimitedDurationCyclicSendTaskABC, RestartableCyclicTaskABC)
 
         self._scheduler = scheduler
         self._index = None
-        self._count = int(duration / period) if duration else 0
+        self._count = self._get_message_count()
 
         self._msg = structures.CANCYCLICTXMSG()
         self._msg.wCycleTime = round(period * resolution)

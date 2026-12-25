@@ -446,7 +446,7 @@ class CyclicSendTask(
         self.flags = constants.CAN_FD_FRAME if messages[0].is_fd else 0
 
         if self.duration:
-            count = int(self.duration / self.period)
+            count = self._get_message_count()
             ival1 = self.period
             ival2 = 0.0
         else:

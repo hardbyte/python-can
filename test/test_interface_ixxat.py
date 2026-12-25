@@ -165,6 +165,18 @@ def receive(bus, timeout):
     pytest.fail("No data frame returned")
 
 
+@pytest.mark.parametrize(
+    "duration, period, count",
+    [(0.3, 0.1, 3), (0.25, 0.1, 2), (0.05, 0.1, 1), (None, 0.1, 0)],
+)
+def test_cyclic_send_task_count(backend, monkeypatch, duration, period, count):
+    library = Mock()
+    monkeypatch.setattr(backend, "_canlib", library)
+    backend.CyclicSendTask(None, can.Message(), period, duration, resolution=1000)
+    # the scheduler repeats a message endlessly if the count is 0
+    assert library.canSchedulerStartMessage.call_args.args[-1] == count
+
+
 @pytest.mark.parametrize("duration", [0, 0.25])
 def test_epoch_is_midpoint_of_controller_start(backend, open_bus, duration):
     bus, pending = open_bus(duration=duration)
