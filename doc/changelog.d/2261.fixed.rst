@@ -1,0 +1,2 @@
+Fixed ``CANalystIIBus.flush_tx_buffer(channel=0)`` flushing the transmit buffers of all channels. It now flushes channel 0
+only.

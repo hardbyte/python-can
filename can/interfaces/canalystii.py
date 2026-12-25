@@ -205,7 +205,7 @@ class CANalystIIBus(BusABC):
         doesn't mean that messages have been sent, it may also mean they
         failed to send.
         """
-        if channel:
+        if channel is not None:
             self.device.flush_tx_buffer(channel, float("infinity"))
         else:
             for ch in self.channels:
