@@ -498,7 +498,6 @@ class slcanTestCase(unittest.TestCase):
                     self.bus.send(msg)
                 self.assertEqual(self.serial.get_output_buffer(), b"")
 
-
     def test_send_fd_pads_to_valid_length(self):
         for bitrate_switch, command in ((False, b"d"), (True, b"b")):
             with self.subTest(bitrate_switch=bitrate_switch):
