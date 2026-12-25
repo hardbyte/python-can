@@ -184,8 +184,14 @@ class NeousysBus(BusABC):
         :param timeout: timeout is not used here
         """
 
+        flags = 0
+        if msg.is_extended_id:
+            flags |= NEOUSYS_CAN_MSG_EXTENDED_ID
+        if msg.is_remote_frame:
+            flags |= NEOUSYS_CAN_MSG_REMOTE_FRAME
+
         tx_msg = NeousysCanMsg(
-            msg.arbitration_id, 0, 0, msg.dlc, (c_ubyte * 8)(*msg.data)
+            msg.arbitration_id, flags, 0, msg.dlc, (c_ubyte * 8)(*msg.data)
         )
 
         if NEOUSYS_CANLIB.CAN_Send(self.channel, byref(tx_msg), sizeof(tx_msg)) == 0:

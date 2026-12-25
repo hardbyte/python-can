@@ -10,6 +10,8 @@ from ctypes import (
 )
 from unittest.mock import Mock
 
+from parameterized import parameterized
+
 import can
 from can.interfaces.neousys import neousys
 
@@ -99,6 +101,25 @@ class TestNeousysBus(unittest.TestCase):
         )
         self.bus.send(msg)
         neousys.NEOUSYS_CANLIB.CAN_Send.assert_called()
+
+    # CAN_MSG_EXTENDED_ID and CAN_MSG_REMOTE_FRAME in the vendor header wdt_dio.h
+    @parameterized.expand(
+        [
+            (False, False, 0x0000),
+            (True, False, 0x0004),
+            (False, True, 0x0040),
+            (True, True, 0x0044),
+        ]
+    )
+    def test_send_frame_flags(self, extended, remote, flags) -> None:
+        msg = can.Message(
+            arbitration_id=0x01, is_extended_id=extended, is_remote_frame=remote
+        )
+        self.bus.send(msg)
+        tx_msg = neousys.NEOUSYS_CANLIB.CAN_Send.call_args[0][1]
+        self.assertEqual(
+            cast(tx_msg, POINTER(neousys.NeousysCanMsg)).contents.flags, flags
+        )
 
     def test_shutdown(self) -> None:
         self.bus.shutdown()
