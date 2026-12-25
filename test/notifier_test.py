@@ -190,6 +190,34 @@ class NotifierTest(unittest.TestCase):
         self.assertIn("handler failed", "\n".join(logs.output))
         self.assertIn("stop failed", "\n".join(logs.output))
 
+    def test_stop_cleans_up_when_listener_stop_raises(self):
+        class FailingStopListener(can.Listener):
+            def on_message_received(self, msg):
+                pass
+
+            def stop(self):
+                raise RuntimeError("stop failed")
+
+        class TrackingListener(can.Listener):
+            def __init__(self):
+                self.stopped = False
+
+            def on_message_received(self, msg):
+                pass
+
+            def stop(self):
+                self.stopped = True
+
+        failing = FailingStopListener()
+        tracking = TrackingListener()
+        with can.Bus("stop-cleanup", interface="virtual") as bus:
+            notifier = can.Notifier(bus, [failing, tracking], 0.05)
+            notifier.listeners = [failing, tracking]
+            with self.assertRaisesRegex(RuntimeError, "stop failed"):
+                notifier.stop()
+            self.assertTrue(tracking.stopped)
+            self.assertEqual(can.Notifier.find_instances(bus), ())
+
 
 class AsyncNotifierTest(unittest.TestCase):
     def test_receive_error_reaches_buffered_reader_in_order(self):
