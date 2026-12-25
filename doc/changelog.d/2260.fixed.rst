@@ -1,0 +1,3 @@
+Fixed ``NeousysBus.send()`` ignoring ``is_extended_id`` and ``is_remote_frame``. Every message was passed to the driver as
+a standard data frame. ``can.Message`` is extended by default, so code that sends 11-bit identifiers must now pass
+``is_extended_id=False``.
