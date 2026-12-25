@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from threading import RLock
 from typing import TYPE_CHECKING, Any, cast
 
@@ -74,6 +75,17 @@ class ThreadSafeBus(
         # Default periodic tasks call the wrapped backend directly, so their
         # worker threads must share the lock used by explicit sends.
         self._self_wrapped._lock_send_periodic = self._self_lock_send  # type: ignore[assignment]
+
+    # Without these two methods, ObjectProxy uses those of the wrapped bus, and
+    # "with" and "for" bypass the locks.
+    def __enter__(self) -> Any:
+        return self
+
+    def __iter__(self) -> Iterator[Message]:
+        while True:
+            msg = self.recv(timeout=1.0)
+            if msg is not None:
+                yield msg
 
     def recv(self, timeout: float | None = None) -> Message | None:
         with self._self_lock_recv:

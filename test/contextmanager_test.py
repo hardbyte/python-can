@@ -38,6 +38,14 @@ class ContextManagerTest(unittest.TestCase):
         self.assertRaises(can.CanError, bus_recv.recv)
         self.assertRaises(can.CanError, bus_send.send, self.msg_send)
 
+    def test_thread_safe_bus(self):
+        """The with statement returns the ThreadSafeBus, not the wrapped bus."""
+        thread_safe_bus = can.ThreadSafeBus(interface="virtual")
+        with thread_safe_bus as bus:
+            self.assertIs(bus, thread_safe_bus)
+
+        self.assertRaises(can.CanError, bus.send, self.msg_send)
+
 
 if __name__ == "__main__":
     unittest.main()
