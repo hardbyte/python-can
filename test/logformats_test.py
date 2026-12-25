@@ -2410,6 +2410,30 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
         # a remote frame row has no data column
         self.assertEqual(len(rows[-1]), 8)
 
+    @parameterized.expand(
+        [
+            ("V1_0", can.TRCFileVersion.V1_0, 4),
+            ("V2_1", can.TRCFileVersion.V2_1, 8),
+        ]
+    )
+    def test_written_data_bytes(self, name, file_version, data_column):
+        with can.TRCWriter(self.test_file_name) as writer:
+            writer.file_version = file_version
+            writer(can.Message(data=[0x00, 0x0A, 0xA0, 0xFF]))
+            writer(can.Message(data=[0x0F]))
+            writer(can.Message(data=[]))
+            # data replaced by a list after construction
+            msg = can.Message(data=[0x00, 0x00])
+            msg.data = [0x01, 0xAB]
+            writer(msg)
+
+        with open(self.test_file_name, encoding="utf-8") as file:
+            rows = [line.split() for line in file if not line.startswith(";")]
+        self.assertEqual(
+            [row[data_column:] for row in rows],
+            [["00", "0A", "A0", "FF"], ["0F"], [], ["01", "AB"]],
+        )
+
     def test_can_message(self):
         start_time = 1506809173.191  # 30.09.2017 22:06:13.191.000 as timestamp
         expected_messages = [

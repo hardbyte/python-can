@@ -376,7 +376,7 @@ class TRCWriter(TextIOMessageWriter):
             # version 1.0 marks a remote frame in the data column, 2.1 by its type
             data = "RTR" if self.file_version == TRCFileVersion.V1_0 else ""
         else:
-            data = " ".join(f"{byte:02X}" for byte in msg.data)
+            data = bytes(msg.data).hex(" ").upper()
 
         if self.first_timestamp is None:
             raise ValueError
