@@ -459,11 +459,11 @@ class slcanBus(BusABC):
                     "DLC digit is a data length of 0 to 8"
                 )
         elif msg.is_fd:
-            if msg.dlc not in CAN_FD_DLC or msg.dlc != len(msg.data):
+            if msg.dlc > 64 or msg.dlc != len(msg.data):
                 raise CanOperationError(
                     f"CAN FD frame with dlc {msg.dlc} and {len(msg.data)} data "
-                    "bytes cannot be sent, the DLC code stands for a fixed "
-                    "data length"
+                    "bytes cannot be sent, the data length must be 0 to 64 "
+                    "and match the dlc"
                 )
         elif msg.dlc != len(msg.data) or msg.dlc > 8:
             raise CanOperationError(
@@ -480,18 +480,20 @@ class slcanBus(BusABC):
                 sendStr = f"r{msg.arbitration_id:03X}{msg.dlc:d}"
         elif msg.is_fd:
             fd_dlc = len2dlc(msg.dlc)
+            # pad to the data length that the DLC code stands for
+            data = msg.data.ljust(CAN_FD_DLC[fd_dlc], b"\x00")
             if msg.bitrate_switch:
                 if msg.is_extended_id:
                     sendStr = f"B{msg.arbitration_id:08X}{fd_dlc:X}"
                 else:
                     sendStr = f"b{msg.arbitration_id:03X}{fd_dlc:X}"
-                sendStr += msg.data.hex().upper()
+                sendStr += data.hex().upper()
             else:
                 if msg.is_extended_id:
                     sendStr = f"D{msg.arbitration_id:08X}{fd_dlc:X}"
                 else:
                     sendStr = f"d{msg.arbitration_id:03X}{fd_dlc:X}"
-                sendStr += msg.data.hex().upper()
+                sendStr += data.hex().upper()
         else:
             if msg.is_extended_id:
                 sendStr = f"T{msg.arbitration_id:08X}{msg.dlc:d}"
