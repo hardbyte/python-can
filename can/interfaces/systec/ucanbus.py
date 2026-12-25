@@ -180,8 +180,6 @@ class UcanBus(BusABC):
         except UcanException as exception:
             raise CanInitializationError() from exception
 
-        self._is_filtered = False
-
         super().__init__(
             channel=channel,
             can_filters=can_filters,
@@ -205,7 +203,8 @@ class UcanBus(BusABC):
             dlc=len(message[0].data),
             data=message[0].data,
         )
-        return msg, self._is_filtered
+        # the driver filter also lets some messages of the other identifier type pass
+        return msg, False
 
     def send(self, msg, timeout=None):
         """
@@ -271,15 +270,23 @@ class UcanBus(BusABC):
 
     def _apply_filters(self, filters):
         try:
-            if filters and len(filters) == 1:
+            # without "extended", 11-bit and 29-bit IDs need different register values
+            if filters and len(filters) == 1 and "extended" in filters[0]:
                 can_id = filters[0]["can_id"]
                 can_mask = filters[0]["can_mask"]
-                self._ucan.set_acceptance(self.channel, can_mask, can_id)
-                self._is_filtered = True
+                extended = filters[0]["extended"]
+                from_id = can_id & can_mask
+                to_id = from_id | (~can_mask & (0x1FFFFFFF if extended else 0x7FF))
+                rtr_only = filters[0].get("rtr_only", False)
+                rtr_too = filters[0].get("rtr_too", True)
+                self._ucan.set_acceptance(
+                    self.channel,
+                    Ucan.calculate_amr(extended, from_id, to_id, rtr_only, rtr_too),
+                    Ucan.calculate_acr(extended, from_id, to_id, rtr_only, rtr_too),
+                )
                 log.info("Hardware filtering on ID 0x%X, mask 0x%X", can_id, can_mask)
             else:
                 self._ucan.set_acceptance(self.channel)
-                self._is_filtered = False
                 log.info("Hardware filtering has been disabled")
         except UcanException as exception:
             raise CanOperationError() from exception
@@ -300,7 +307,11 @@ class UcanBus(BusABC):
     @staticmethod
     def create_filter(extended, from_id, to_id, rtr_only, rtr_too):
         """
-        Calculates AMR and ACR using CAN-ID as parameter.
+        Creates a filter for :meth:`~can.BusABC.set_filters` from a range of CAN-IDs.
+
+        The filter ignores every ID bit in which from_id and to_id differ, so it can
+        match more IDs than the range. rtr_only and rtr_too are applied by the driver,
+        and only if this is the only filter that is set.
 
         :param bool extended:
             if True parameters from_id and to_id contains 29-bit CAN-ID
@@ -317,17 +328,16 @@ class UcanBus(BusABC):
         :param bool rtr_too:
             if True CAN data frames and RTR-Messages should be received
 
-        :return: Returns list with one filter containing a "can_id", a "can_mask" and "extended" key.
+        :return: Returns list with one filter containing a "can_id", a "can_mask", an "extended",
+            a "rtr_only" and a "rtr_too" key.
         """
         return [
             {
-                "can_id": Ucan.calculate_acr(
-                    extended, from_id, to_id, rtr_only, rtr_too
-                ),
-                "can_mask": Ucan.calculate_amr(
-                    extended, from_id, to_id, rtr_only, rtr_too
-                ),
+                "can_id": from_id & to_id,
+                "can_mask": ~(from_id ^ to_id) & (0x1FFFFFFF if extended else 0x7FF),
                 "extended": extended,
+                "rtr_only": rtr_only,
+                "rtr_too": rtr_too,
             }
         ]
 
