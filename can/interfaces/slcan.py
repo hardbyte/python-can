@@ -428,6 +428,49 @@ class slcanBus(BusABC):
     def send(self, msg: Message, timeout: float | None = None) -> None:
         if self._listen_only:
             raise CanOperationError("Cannot send in listen-only mode")
+        # The protocol reads every field at a fixed offset, so a frame it
+        # cannot represent would go out as a different frame, or as a line
+        # the receiving side drops as malformed. Refuse it instead of
+        # writing anything.
+        if msg.is_error_frame:
+            # there is no error flag, the error class would go out as the
+            # identifier of a normal data frame
+            raise CanOperationError(
+                "slcan cannot send error frames, its ASCII protocol has no "
+                "error flag"
+            )
+        max_id = 0x1FFFFFFF if msg.is_extended_id else 0x7FF
+        if not 0 <= msg.arbitration_id <= max_id:
+            raise CanOperationError(
+                f"arbitration ID {msg.arbitration_id:#x} does not fit in a "
+                f"{'29' if msg.is_extended_id else '11'} bit identifier"
+            )
+        if msg.is_remote_frame:
+            if msg.is_fd:
+                # CAN FD has no remote frames, this would go out as a
+                # Classical CAN remote frame
+                raise CanOperationError(
+                    "slcan cannot send CAN FD remote frames, CAN FD has no "
+                    "remote frames"
+                )
+            if not 0 <= msg.dlc <= 8:
+                raise CanOperationError(
+                    f"remote frame DLC {msg.dlc} is out of range, the classic "
+                    "DLC digit is a data length of 0 to 8"
+                )
+        elif msg.is_fd:
+            if msg.dlc > 64 or msg.dlc != len(msg.data):
+                raise CanOperationError(
+                    f"CAN FD frame with dlc {msg.dlc} and {len(msg.data)} data "
+                    "bytes cannot be sent, the data length must be 0 to 64 "
+                    "and match the dlc"
+                )
+        elif msg.dlc != len(msg.data) or msg.dlc > 8:
+            raise CanOperationError(
+                f"frame with dlc {msg.dlc} and {len(msg.data)} data bytes "
+                "cannot be sent, the classic DLC digit is a data length "
+                "of 0 to 8"
+            )
         if timeout != self.serialPortOrig.write_timeout:
             self.serialPortOrig.write_timeout = timeout
         if msg.is_remote_frame:
@@ -437,18 +480,20 @@ class slcanBus(BusABC):
                 sendStr = f"r{msg.arbitration_id:03X}{msg.dlc:d}"
         elif msg.is_fd:
             fd_dlc = len2dlc(msg.dlc)
+            # pad to the data length that the DLC code stands for
+            data = msg.data.ljust(CAN_FD_DLC[fd_dlc], b"\x00")
             if msg.bitrate_switch:
                 if msg.is_extended_id:
                     sendStr = f"B{msg.arbitration_id:08X}{fd_dlc:X}"
                 else:
                     sendStr = f"b{msg.arbitration_id:03X}{fd_dlc:X}"
-                sendStr += msg.data.hex().upper()
+                sendStr += data.hex().upper()
             else:
                 if msg.is_extended_id:
                     sendStr = f"D{msg.arbitration_id:08X}{fd_dlc:X}"
                 else:
                     sendStr = f"d{msg.arbitration_id:03X}{fd_dlc:X}"
-                sendStr += msg.data.hex().upper()
+                sendStr += data.hex().upper()
         else:
             if msg.is_extended_id:
                 sendStr = f"T{msg.arbitration_id:08X}{msg.dlc:d}"
