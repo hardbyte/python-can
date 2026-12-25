@@ -5,6 +5,7 @@ See the :class:`Logger` class.
 import gzip
 import os
 import pathlib
+import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -72,6 +73,17 @@ def _get_logger_for_suffix(suffix: str) -> type[MessageWriter]:
         ) from None
 
 
+def _is_empty_gzip(filename: StringPathLike) -> bool:
+    """Check for a gzip file that holds no data."""
+    if not os.path.isfile(filename):
+        return False  # do not read from a named pipe
+    try:
+        with gzip.open(filename) as file:
+            return not file.read(1)
+    except (EOFError, OSError, zlib.error):
+        return False  # damaged
+
+
 def _compress(filename: StringPathLike, **kwargs: Any) -> FileIOMessageWriter[Any]:
     """
     Return the suffix and io object of the decompressed file.
@@ -89,7 +101,7 @@ def _compress(filename: StringPathLike, **kwargs: Any) -> FileIOMessageWriter[An
             f"The file type {real_suffix} is currently incompatible with gzip."
         )
     logger_type = _get_logger_for_suffix(real_suffix)
-    append = kwargs.get("append", False)
+    append = kwargs.get("append", False) and not _is_empty_gzip(filename)
 
     if issubclass(logger_type, BinaryIOMessageWriter):
         return logger_type(

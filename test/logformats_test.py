@@ -1706,11 +1706,19 @@ class TestCsvFileFormat(ReaderWriterTest):
             can.CSVWriter(unknown, append=True)
             unknown.write.assert_not_called()
 
-    def test_append_to_damaged_gzip_file(self):
+    @parameterized.expand(
+        [
+            (gzip.compress(b"")[:10] + b"\xff",),  # invalid data
+            (gzip.compress(b"")[:10],),  # truncated
+            (b"not gzip",),
+        ]
+    )
+    def test_append_to_damaged_gzip_file(self, content):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "log.csv.gz"
-            path.write_bytes(gzip.compress(b"")[:10] + b"\xff")
+            path.write_bytes(content)
             can.Logger(path, append=True).stop()
+            self.assertTrue(path.read_bytes().startswith(content))
 
 
 @unittest.skipIf(asammdf is None, "MF4 is unavailable")
