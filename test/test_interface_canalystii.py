@@ -7,6 +7,7 @@ from ctypes import c_ubyte
 from unittest.mock import call, patch
 
 import canalystii as driver  # low-level driver module, mock out this layer
+from parameterized import parameterized
 
 import can
 from can.interfaces.canalystii import CANalystIIBus
@@ -99,6 +100,19 @@ class CanalystIITest(unittest.TestCase):
             self.assertEqual(message.arbitration_id, driver_message.can_id)
             self.assertEqual(message.data, bytearray(driver_message.data))
             self.assertEqual(8, driver_message.data_len)
+
+    @parameterized.expand([(None, [0, 1]), (0, [0]), (1, [1])])
+    def test_flush_tx_buffer(self, channel, flushed):
+        with create_mock_device() as mock_device:
+            instance = mock_device.return_value
+            bus = CANalystIIBus(bitrate=1000000)
+
+            bus.flush_tx_buffer(channel)
+
+            self.assertEqual(
+                instance.flush_tx_buffer.call_args_list,
+                [call(ch, float("infinity")) for ch in flushed],
+            )
 
     def test_shutdown_twice(self):
         """``shutdown()`` may be called multiple times, as documented in BusABC."""
