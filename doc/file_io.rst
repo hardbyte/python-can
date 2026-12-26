@@ -186,6 +186,10 @@ data length code (``L``) columns.
     :show-inheritance:
     :members:
 
+.. autoclass:: can.io.trc.TRCFileVersion
+    :members:
+    :undoc-members:
+
 
 Rotating Loggers
 ----------------

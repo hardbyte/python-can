@@ -2576,11 +2576,27 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
         self.assertEqual(msg.channel, channel)
 
     def test_not_supported_version(self):
+        with self.assertRaises(NotImplementedError):
+            can.TRCWriter(self.test_file_name, file_version=can.TRCFileVersion.UNKNOWN)
+
         with tempfile.NamedTemporaryFile(mode="w") as f:
             with self.assertRaises(NotImplementedError):
                 writer = can.TRCWriter(f)
                 writer.file_version = can.TRCFileVersion.UNKNOWN
                 writer.on_message_received(can.Message())
+
+    def test_logger_forwards_file_version(self):
+        msg = can.Message(timestamp=100.0, arbitration_id=0x123, data=[1, 2, 3])
+        with tempfile.TemporaryDirectory() as directory:
+            trc_path = Path(directory) / "test.trc"
+            with can.Logger(trc_path, file_version=can.TRCFileVersion.V1_1) as writer:
+                self.assertEqual(writer.file_version, can.TRCFileVersion.V1_1)
+                writer.on_message_received(msg)
+
+            with can.TRCReader(trc_path) as reader:
+                read_messages = list(reader)
+                self.assertEqual(reader.file_version, can.TRCFileVersion.V1_1)
+        self.assertMessagesEqual([msg], read_messages)
 
     def test_write_skipped_first_message(self):
         # $STARTTIME comes from the first written message, so the offsets
@@ -2618,6 +2634,83 @@ class TestTrcFileFormatV1_0(TestTrcFileFormatBase):
             writer(can.Message(data=[1]))
         with can.TRCReader(self.test_file_name) as reader:
             self.assertEqual([bytes(msg.data) for msg in reader], [b"\x01"])
+
+
+class TestTrcFileFormatV1_1(TestTrcFileFormatBase):
+    """Tests can.TRCWriter and can.TRCReader with file version 1.1"""
+
+    supports_fd = False
+
+    @staticmethod
+    def Writer(filename):
+        return can.TRCWriter(filename, file_version=can.TRCFileVersion.V1_1)
+
+    def _setup_instance(self):
+        super()._setup_instance()
+        self.writer_constructor = TestTrcFileFormatV1_1.Writer
+
+    def test_fd_frames_are_skipped(self):
+        with self.Writer(self.test_file_name) as writer:
+            writer(can.Message(is_fd=True, data=bytes(12)))
+            writer(can.Message(data=[1]))
+        with can.TRCReader(self.test_file_name) as reader:
+            self.assertEqual([bytes(msg.data) for msg in reader], [b"\x01"])
+
+    def test_v1_1_format_and_direction(self):
+        messages = [
+            can.Message(
+                timestamp=100.0,
+                arbitration_id=0x123,
+                is_extended_id=False,
+                is_rx=True,
+                data=[0x01, 0x02],
+            ),
+            can.Message(
+                timestamp=101.2345,
+                arbitration_id=0x100,
+                is_extended_id=True,
+                is_rx=False,
+                data=[0xAA, 0xBB, 0xCC],
+            ),
+            can.Message(
+                timestamp=102.5,
+                arbitration_id=0x704,
+                is_extended_id=False,
+                is_remote_frame=True,
+                is_rx=True,
+                dlc=3,
+            ),
+        ]
+        with self.Writer(self.test_file_name) as writer:
+            for msg in messages:
+                writer.on_message_received(msg)
+
+        with open(self.test_file_name, encoding="utf-8") as file:
+            content = file.read()
+        self.assertIn(";$FILEVERSION=1.1", content)
+        self.assertIn(";$STARTTIME=", content)
+
+        rows = [
+            line.split() for line in content.splitlines() if not line.startswith(";")
+        ]
+        self.assertEqual([row[2] for row in rows], ["Rx", "Tx", "Rx"])
+        self.assertEqual(rows[2][5], "RTR")
+
+        with can.TRCReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.file_version, can.TRCFileVersion.V1_1)
+        self.assertMessagesEqual(messages, read_messages)
+
+    def test_file_version_attribute_mutation(self):
+        msg = can.Message(timestamp=100.0, arbitration_id=0x123, data=[0x01])
+        with can.TRCWriter(self.test_file_name) as writer:
+            writer.file_version = can.TRCFileVersion.V1_1
+            writer.on_message_received(msg)
+
+        with can.TRCReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.file_version, can.TRCFileVersion.V1_1)
+        self.assertMessagesEqual([msg], read_messages)
 
 
 # this excludes the base class from being executed as a test case itself

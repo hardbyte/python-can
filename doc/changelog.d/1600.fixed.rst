@@ -1,0 +1,1 @@
+Added support for writing TRC version 1.1 files and passing ``file_version`` to :class:`can.TRCWriter`.
