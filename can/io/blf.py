@@ -186,7 +186,10 @@ class BLFReader(BinaryIOMessageReader):
     def __iter__(self) -> Generator[Message, None, None]:
         while True:
             data = self.file.read(OBJ_HEADER_BASE_STRUCT.size)
-            if not data:
+            # Skip the padding of the previous object (depends on object type)
+            padding = max(data.find(b"LOBJ", 0, 8), 0)
+            data = data[padding:] + self.file.read(padding)
+            if len(data) < OBJ_HEADER_BASE_STRUCT.size:
                 # EOF
                 break
 
@@ -194,8 +197,6 @@ class BLFReader(BinaryIOMessageReader):
             if signature != b"LOBJ":
                 raise BLFParseError()
             obj_data = self.file.read(obj_size - OBJ_HEADER_BASE_STRUCT.size)
-            # Read padding bytes
-            self.file.read(obj_size % 4)
 
             if obj_type == LOG_CONTAINER:
                 method, _ = LOG_CONTAINER_STRUCT.unpack_from(obj_data)

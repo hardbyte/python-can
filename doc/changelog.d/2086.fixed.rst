@@ -1,0 +1,1 @@
+Fixed ``BLFReader`` not reading messages that are stored outside of log containers.
