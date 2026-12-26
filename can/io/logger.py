@@ -246,6 +246,17 @@ class BaseRotatingLogger(MessageWriter, ABC):
 
         self.writer.on_message_received(msg)
 
+    def _find_format_suffix(self, filename: StringPathLike) -> str | None:
+        """Return the longest suffix of *filename* matching :attr:`_supported_formats`,
+        preserving its original case, or ``None`` if no suffix matches.
+        """
+        suffixes = pathlib.Path(filename).suffixes
+        for suffix_length in range(len(suffixes), 0, -1):
+            suffix = "".join(suffixes[-suffix_length:])
+            if suffix.lower() in self._supported_formats:
+                return suffix
+        return None
+
     def _get_new_writer(self, filename: StringPathLike) -> MessageWriter:
         """Instantiate a new writer.
 
@@ -258,13 +269,8 @@ class BaseRotatingLogger(MessageWriter, ABC):
         :return:
             An instance of a writer class.
         """
-        suffixes = pathlib.Path(filename).suffixes
-        for suffix_length in range(len(suffixes), 0, -1):
-            suffix = "".join(suffixes[-suffix_length:]).lower()
-            if suffix not in self._supported_formats:
-                continue
-            logger = Logger(filename=filename, **self.writer_kwargs)
-            return logger
+        if self._find_format_suffix(filename) is not None:
+            return Logger(filename=filename, **self.writer_kwargs)
 
         raise ValueError(
             f'The log format of "{pathlib.Path(filename).name}" '
@@ -400,12 +406,22 @@ class SizedRotatingLogger(BaseRotatingLogger):
     def _default_name(self) -> StringPathLike:
         """Generate the default rotation filename."""
         path = pathlib.Path(self.base_filename)
+        suffix = self._find_format_suffix(path)
+        if suffix is None:
+            suffix = path.suffix
+        if (
+            suffix.lower() == ".gz"
+            and len(path.suffixes) >= 2
+            and path.suffixes[-2] != "."
+        ):
+            suffix = "".join(path.suffixes[-2:])
+        stem = path.name.removesuffix(suffix)
         new_name = (
-            path.stem.split(".")[0]
+            stem
             + "_"
             + datetime.now(tz=UTC).strftime("%Y-%m-%dT%H%M%S")
             + "_"
             + f"#{self.rollover_count:03}"
-            + "".join(path.suffixes[-2:])
+            + suffix
         )
         return str(path.parent / new_name)
