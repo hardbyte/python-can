@@ -32,7 +32,9 @@ class VirtualBus(BusABC):
     example for testing.
 
     In this interface, a channel is an arbitrary object used as
-    an identifier for connected buses.
+    an identifier for connected buses. A receiver that joins after
+    :meth:`send` has selected its recipients will only receive subsequent
+    messages.
 
     Implements :meth:`can.BusABC._detect_available_configs`; see
     :meth:`_detect_available_configs` for how it
@@ -138,11 +140,23 @@ class VirtualBus(BusABC):
             raise CanOperationError("Cannot send in listen-only mode")
 
         timestamp = msg.timestamp if self.preserve_timestamps else time.time()
-        # Add message to all listening on this channel
+        # A receiver can shut down during delivery. Snapshot the queues so
+        # removing one cannot skip the next, and never hold the lock during put().
+        with channels_lock:
+            recipients = tuple(self.channel)
+
         all_sent = True
-        for bus_queue in self.channel:
+        for bus_queue in recipients:
             if bus_queue is self.queue and not self.receive_own_messages:
                 continue
+            # An earlier put() may have blocked long enough for another
+            # receiver to leave. Don't wait for space in a closed receiver's
+            # bounded queue.
+            if bus_queue.maxsize > 0:
+                with channels_lock:
+                    if bus_queue not in self.channel:
+                        continue
+
             msg_copy = deepcopy(msg)
             msg_copy.timestamp = timestamp
             msg_copy.channel = self.channel_id

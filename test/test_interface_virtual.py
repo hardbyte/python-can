@@ -5,6 +5,7 @@ This module tests :meth:`can.interface.virtual`.
 """
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -69,6 +70,42 @@ def test_listen_only() -> None:
 
         with pytest.raises(NotImplementedError):
             listener.listen_only = False
+
+
+def test_shutdown_during_send() -> None:
+    """
+    Test Scope:
+        Delivery to the remaining receivers when a receiver shuts down.
+    Preconditions:
+        Two receivers with full queues between the first and last receivers.
+    Events:
+        After the first receiver gets the second message, shut it down and
+        close the second full queue before draining the first full queue.
+    Evaluate:
+        Both remaining receivers get the second message.
+    """
+    with (
+        Bus("shutdown", interface="virtual") as sender,
+        Bus("shutdown", interface="virtual") as first,
+        Bus("shutdown", interface="virtual", rx_queue_size=1) as slow,
+        Bus("shutdown", interface="virtual", rx_queue_size=1) as leaving,
+        Bus("shutdown", interface="virtual") as last,
+        ThreadPoolExecutor(max_workers=1) as executor,
+    ):
+        sender.send(EXAMPLE_MSG1, timeout=0)
+        assert first.recv(0) is not None
+        assert last.recv(0) is not None
+
+        # The sender cannot reach leaving or last until slow has room.
+        pending = executor.submit(sender.send, EXAMPLE_MSG1, timeout=2)
+        assert first.recv(1) is not None
+        first.shutdown()
+        leaving.shutdown()
+        assert slow.recv(0) is not None
+        pending.result()
+
+        assert slow.recv(0) is not None
+        assert last.recv(0) is not None
 
 
 if __name__ == "__main__":
