@@ -5,9 +5,12 @@ Test rotating loggers
 """
 
 import os
+import re
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
+
+import pytest
 
 import can
 from can.io.generic import FileIOMessageWriter
@@ -250,3 +253,123 @@ class TestSizedRotatingLogger:
 
             for file_path in os.listdir(tmp_path):
                 assert os.path.getsize(os.path.join(tmp_path, file_path)) <= 1100
+
+    @pytest.mark.parametrize(
+        ("filename", "expected_stem", "expected_suffix"),
+        [
+            ("mylogfile.ASC", "mylogfile", ".ASC"),
+            (
+                "2017_Jeep_Grand_Cherokee_3.6L_V6.log",
+                "2017_Jeep_Grand_Cherokee_3.6L_V6",
+                ".log",
+            ),
+            ("2026.12.10.drive.asc", "2026.12.10.drive", ".asc"),
+            (".hidden.log", ".hidden", ".log"),
+            (".hidden.v1.2.log", ".hidden.v1.2", ".log"),
+            ("capture..log", "capture.", ".log"),
+            ("capture.log.asc", "capture.log", ".asc"),
+        ],
+    )
+    def test_default_name_preserves_dotted_stem(
+        self, tmp_path, filename, expected_stem, expected_suffix
+    ):
+        subdir = tmp_path / "dir.1.2"
+        subdir.mkdir()
+        with can.SizedRotatingLogger(
+            base_filename=subdir / filename, max_bytes=1024
+        ) as logger_instance:
+            rotated = Path(logger_instance._default_name())
+
+        assert rotated.parent == subdir.resolve()
+        pattern = (
+            rf"^{re.escape(expected_stem)}_"
+            r"\d{4}-\d{2}-\d{2}T\d{6}_#000"
+            rf"{re.escape(expected_suffix)}$"
+        )
+        assert re.match(pattern, rotated.name), rotated.name
+
+    @pytest.mark.parametrize(
+        ("supported_formats", "filename", "expected_stem", "expected_suffix"),
+        [
+            (
+                {".log.gz", ".asc.gz"},
+                "2026.12.10.drive.log.gz",
+                "2026.12.10.drive",
+                ".log.gz",
+            ),
+            (
+                {".log.gz", ".asc.gz"},
+                "2026.12.10.drive.LOG.GZ",
+                "2026.12.10.drive",
+                ".LOG.GZ",
+            ),
+            (
+                {".gz"},
+                "2026.12.10.drive.log.gz",
+                "2026.12.10.drive",
+                ".log.gz",
+            ),
+        ],
+    )
+    def test_default_name_compressed_subclass(
+        self, tmp_path, supported_formats, filename, expected_stem, expected_suffix
+    ):
+        class CompressedRotatingLogger(can.SizedRotatingLogger):
+            _supported_formats = supported_formats
+
+        with CompressedRotatingLogger(
+            base_filename=tmp_path / filename, max_bytes=1024
+        ) as logger_instance:
+            rotated = Path(logger_instance._default_name())
+
+        assert rotated.parent == tmp_path.resolve()
+        pattern = (
+            rf"^{re.escape(expected_stem)}_"
+            r"\d{4}-\d{2}-\d{2}T\d{6}_#000"
+            rf"{re.escape(expected_suffix)}$"
+        )
+        assert re.match(pattern, rotated.name), rotated.name
+
+    def test_default_name_custom_writer_fallback(self, tmp_path):
+        class CustomCompressedRotatingLogger(can.SizedRotatingLogger):
+            def _get_new_writer(self, filename):
+                return can.Logger(filename=filename, **self.writer_kwargs)
+
+        with CustomCompressedRotatingLogger(
+            base_filename=tmp_path / "2026.12.10.drive.log.gz", max_bytes=1024
+        ) as logger_instance:
+            rotated = Path(logger_instance._default_name())
+
+        pattern = r"^2026\.12\.10\.drive_\d{4}-\d{2}-\d{2}T\d{6}_#000\.log\.gz$"
+        assert re.match(pattern, rotated.name), rotated.name
+
+    def test_unsupported_format_raises_value_error(self, tmp_path):
+        with pytest.raises(ValueError, match="unsupported.db"):
+            can.SizedRotatingLogger(base_filename=tmp_path / "unsupported.db")
+
+    def test_rollover_dotted_filename_readable(self, tmp_path):
+        base_filename = "2017_Jeep_Grand_Cherokee_3.6L_V6.log"
+        msg = generate_message(0x123)
+
+        with can.SizedRotatingLogger(
+            base_filename=tmp_path / base_filename, max_bytes=256
+        ) as logger_instance:
+            for _ in range(30):
+                logger_instance.on_message_received(msg)
+
+        files = sorted(p.name for p in tmp_path.iterdir())
+        assert base_filename in files
+        rotated = [name for name in files if name != base_filename]
+        assert rotated
+
+        pattern = (
+            r"^2017_Jeep_Grand_Cherokee_3\.6L_V6_"
+            r"\d{4}-\d{2}-\d{2}T\d{6}_#\d{3}\.log$"
+        )
+        total_messages = 0
+        for name in files:
+            if name != base_filename:
+                assert re.match(pattern, name), name
+            with can.LogReader(tmp_path / name) as reader:
+                total_messages += sum(1 for _ in reader)
+        assert total_messages == 30
