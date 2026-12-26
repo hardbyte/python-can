@@ -1485,6 +1485,43 @@ class TestBlfFileFormat(ReaderWriterTest):
         msgs = self._read_log_file("issue_1905.blf")
         self.assertMessageEqual(expected, msgs[0])
 
+    def test_objects_outside_log_container(self):
+        message = can.Message(timestamp=1700000000, arbitration_id=1, data=[1])
+        with can.BLFWriter(self.test_file_name, compression_level=0) as writer:
+            writer(message)
+
+        data = Path(self.test_file_name).read_bytes()
+        file_header = data[: blf.FILE_HEADER_SIZE]
+        container = data[blf.FILE_HEADER_SIZE :]
+        can_object = container[
+            blf.OBJ_HEADER_BASE_STRUCT.size + blf.LOG_CONTAINER_STRUCT.size :
+        ]
+        # the object size is not a multiple of 4
+        fd_payload = blf.CAN_FD_MSG_64_STRUCT.pack(1, 1, 1, 0, 2, 0, 0x1000, *[0] * 8)
+        fd_payload += b"\x02"
+        fd_object = (
+            blf.OBJ_HEADER_BASE_STRUCT.pack(
+                b"LOBJ", 32, 1, 32 + len(fd_payload), blf.CAN_FD_MESSAGE_64
+            )
+            + blf.OBJ_HEADER_V1_STRUCT.pack(blf.TIME_ONE_NANS, 0, 0, 0)
+            + fd_payload
+        )
+        fd_message = can.Message(
+            timestamp=1700000000,
+            arbitration_id=2,
+            is_extended_id=False,
+            is_fd=True,
+            data=[2],
+        )
+
+        # one FD object with and one without padding
+        objects = fd_object + b"\x00" + fd_object + can_object
+        file = BytesIO(file_header + objects + container + can_object)
+        with can.BLFReader(file) as reader:
+            self.assertMessagesEqual(
+                [fd_message, fd_message, message, message, message], list(reader)
+            )
+
 
 class TestCanutilsFileFormat(ReaderWriterTest):
     """Tests can.CanutilsLogWriter and can.CanutilsLogReader"""
