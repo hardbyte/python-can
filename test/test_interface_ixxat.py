@@ -21,6 +21,7 @@ import pytest
 
 import can
 from can import ctypesutil
+from can.broadcastmanager import ThreadBasedCyclicSendTask
 
 # Linux has no HRESULT; supply only the ABI scalar needed to import the wrappers.
 # The DLL itself remains mocked and Windows driver support is not enabled.
@@ -122,7 +123,7 @@ def message(backend, kind, tick=0, first_byte=0, identifier=0):
 def open_bus(monkeypatch, backend):
     buses = []
 
-    def create(startup=(), duration=0.25, **bus_kwargs):
+    def create(startup=(), duration=0.25, features=0, **bus_kwargs):
         pending = deque(startup)
         library = Mock()
 
@@ -133,6 +134,7 @@ def open_bus(monkeypatch, backend):
             else:
                 caps.dwClockFreq = 1_000_000
             caps.dwTscDivisor = 1
+            caps.dwFeatures = features
 
         def read(*args):
             if not pending:
@@ -389,6 +391,79 @@ def test_filter_goes_into_the_id_lists_it_applies_to(
     ]
     calls = library.canControlAddFilterIds.call_args_list
     assert [call.args[1:] for call in calls] == added
+
+
+def test_send_periodic_falls_back_without_scheduler_feature(backend, open_bus):
+    bus, _ = open_bus(features=0)
+    library = backend._canlib
+    msg = can.Message(arbitration_id=0x123, data=b"\x01")
+    with pytest.warns(UserWarning, match="CAN_FEATURE_SCHEDULER"):
+        task = bus.send_periodic(msg, 0.1, autostart=False)
+    assert isinstance(task, ThreadBasedCyclicSendTask)
+    assert not library.canSchedulerOpen.called
+    assert not library.canSchedulerGetCaps.called
+    assert not library.canSchedulerActivate.called
+    bus.shutdown()
+    assert not library.canSchedulerClose.called
+
+
+def test_send_periodic_falls_back_when_scheduler_divisor_is_zero(backend, open_bus):
+    bus, _ = open_bus(features=constants.CAN_FEATURE_SCHEDULER)
+    library = backend._canlib
+
+    def scheduler_caps(_handle, caps):
+        if backend is canlib_vcinpl2:
+            caps.dwCmsClkFreq = 1_000_000
+        else:
+            caps.dwClockFreq = 1_000_000
+        caps.dwCmsDivisor = 0
+
+    library.canSchedulerGetCaps.side_effect = scheduler_caps
+    msg = can.Message(arbitration_id=0x123, data=b"\x01")
+    for _ in range(2):
+        with pytest.warns(UserWarning, match="dwCmsDivisor == 0"):
+            task = bus.send_periodic(msg, 0.1, autostart=False)
+        assert isinstance(task, ThreadBasedCyclicSendTask)
+    assert library.canSchedulerOpen.call_count == 2
+    assert library.canSchedulerClose.call_count == 2
+    assert not library.canSchedulerActivate.called
+    bus.shutdown()
+    assert library.canSchedulerClose.call_count == 2
+
+
+def test_send_periodic_uses_hardware_scheduler_when_supported(backend, open_bus):
+    bus, _ = open_bus(features=constants.CAN_FEATURE_SCHEDULER)
+    library = backend._canlib
+
+    def scheduler_caps(_handle, caps):
+        if backend is canlib_vcinpl2:
+            caps.dwCmsClkFreq = 1_000_000
+        else:
+            caps.dwClockFreq = 1_000_000
+        caps.dwCmsDivisor = 1_000
+
+    library.canSchedulerGetCaps.side_effect = scheduler_caps
+    msg = can.Message(arbitration_id=0x123, data=b"\x01")
+    task = bus.send_periodic(msg, 0.1, autostart=False)
+    assert isinstance(task, backend.CyclicSendTask)
+    assert task._msg.wCycleTime == 100
+    assert library.canSchedulerOpen.call_count == 1
+    assert library.canSchedulerGetCaps.call_count == 1
+    assert library.canSchedulerActivate.call_count == 1
+    bus.shutdown()
+    assert library.canSchedulerClose.call_count == 1
+
+
+def test_send_periodic_falls_back_with_modifier_callback(backend, open_bus):
+    bus, _ = open_bus(features=constants.CAN_FEATURE_SCHEDULER)
+    library = backend._canlib
+    msg = can.Message(arbitration_id=0x123, data=b"\x01")
+    with pytest.warns(UserWarning, match="modifier_callback"):
+        task = bus.send_periodic(
+            msg, 0.1, autostart=False, modifier_callback=lambda _msg: None
+        )
+    assert isinstance(task, ThreadBasedCyclicSendTask)
+    assert not library.canSchedulerOpen.called
 
 
 if __name__ == "__main__":
