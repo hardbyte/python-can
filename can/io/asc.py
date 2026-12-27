@@ -108,6 +108,8 @@ class ASCReader(TextIOMessageReader):
                     if self.relative_timestamp
                     else self._datetime_to_timestamp(self.date, self._timezone)
                 )
+                # Without a trigger block, relative timestamps start at the header date.
+                self._last_timestamp = self.start_time
                 continue
 
             if base_match:
