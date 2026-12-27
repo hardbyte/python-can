@@ -495,6 +495,24 @@ class TestAscFileFormat(ReaderWriterTest):
         actual = self._read_log_file("test_CanMessage.asc", relative_timestamp=False)
         self.assertMessagesEqual(actual, expected_messages)
 
+    @parameterized.expand(
+        [
+            ("BASE Dec", 123, 10, 0.5),
+            ("base hex timestamps RELATIVE", 0x123, 0x10, 0.75),
+        ]
+    )
+    def test_read_mixed_case_header(self, header, can_id, data_byte, last_timestamp):
+        stream = StringIO(
+            f"{header}\ninternal events logged\n"
+            "0.250000 1 123 Rx d 1 10\n"
+            "0.500000 1 123 Rx d 1 10\n"
+        )
+        with can.ASCReader(stream, relative_timestamp=False) as reader:
+            first, last = reader
+        self.assertEqual(first.arbitration_id, can_id)
+        self.assertEqual(first.data, bytes([data_byte]))
+        self.assertEqual(last.timestamp, last_timestamp)
+
     def test_read_can_message(self):
         expected_messages = [
             can.Message(
