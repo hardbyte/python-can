@@ -1166,6 +1166,223 @@ class TestBlfFileFormat(ReaderWriterTest):
         with can.BLFReader(self.test_file_name) as reader:
             self.assertMessagesEqual(messages, list(reader))
 
+    @parameterized.expand([(0,), (-1,)])
+    def test_flush_multiple_containers_small_max_container_size(
+        self, compression_level
+    ):
+        messages = [
+            can.Message(
+                timestamp=1700000000.0 + i,
+                arbitration_id=0x100 + i,
+                data=[i, i + 1, i + 2],
+            )
+            for i in range(4)
+        ]
+        with can.BLFWriter(
+            self.test_file_name,
+            compression_level=compression_level,
+            max_container_size=32,
+        ) as writer:
+            for message in messages:
+                writer(message)
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, len(messages))
+            self.assertEqual(reader._tail, b"")
+        self.assertMessagesEqual(messages, read_messages)
+
+        # Verify every written container respects max_container_size.
+        with open(self.test_file_name, "rb") as file:
+            file.seek(blf.FILE_HEADER_SIZE)
+            container_count = 0
+            while True:
+                base_data = file.read(blf.OBJ_HEADER_BASE_STRUCT.size)
+                if not base_data:
+                    break
+                sig, _, _, obj_size, obj_type = blf.OBJ_HEADER_BASE_STRUCT.unpack(
+                    base_data
+                )
+                self.assertEqual(sig, b"LOBJ")
+                self.assertEqual(obj_type, blf.LOG_CONTAINER)
+                obj_data = file.read(obj_size - blf.OBJ_HEADER_BASE_STRUCT.size)
+                file.read(obj_size % 4)
+                _, uncompressed_size = blf.LOG_CONTAINER_STRUCT.unpack_from(obj_data)
+                self.assertGreater(uncompressed_size, 0)
+                self.assertLessEqual(uncompressed_size, 32)
+                container_count += 1
+        self.assertEqual(container_count, 6)
+
+    @parameterized.expand([(0,), (-1,)])
+    def test_flush_oversized_log_event(self, compression_level):
+        first = can.Message(timestamp=1700000000.0, arbitration_id=0x100, data=[1, 2])
+        last = can.Message(timestamp=1700000001.0, arbitration_id=0x101, data=[3, 4])
+        payload = "x" * 400_000
+
+        with can.BLFWriter(
+            self.test_file_name, compression_level=compression_level
+        ) as writer:
+            writer(first)
+            writer.log_event(payload, timestamp=1700000000.5)
+            writer(last)
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, 3)
+            self.assertGreater(reader.uncompressed_size, len(payload))
+            self.assertEqual(reader._tail, b"")
+        self.assertMessagesEqual([first, last], read_messages)
+
+    @parameterized.expand([(0,), (-1,)])
+    def test_flush_oversized_log_event_at_end(self, compression_level):
+        first = can.Message(timestamp=1700000000.0, arbitration_id=0x100, data=[1, 2])
+        payload = "x" * 300_000
+
+        with can.BLFWriter(
+            self.test_file_name, compression_level=compression_level
+        ) as writer:
+            writer(first)
+            writer.log_event(payload, timestamp=1700000000.5)
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, 2)
+            self.assertGreater(reader.uncompressed_size, len(payload))
+            self.assertLess(len(reader._tail), 4)
+        self.assertMessagesEqual([first], read_messages)
+
+    def test_stop_flushes_multiple_containers_after_reducing_max_container_size(self):
+        messages = [
+            can.Message(
+                timestamp=1700000000.0 + i,
+                arbitration_id=0x200 + i,
+                data=[i],
+            )
+            for i in range(4)
+        ]
+        with can.BLFWriter(self.test_file_name, compression_level=0) as writer:
+            for message in messages:
+                writer(message)
+            # All 4 messages are still buffered under the default 128 KiB limit.
+            writer.max_container_size = 32
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, len(messages))
+            self.assertEqual(reader._tail, b"")
+        self.assertMessagesEqual(messages, read_messages)
+
+    def test_append_with_small_max_container_size(self):
+        first_part = [
+            can.Message(
+                timestamp=1700000000.0 + i,
+                arbitration_id=0x300 + i,
+                data=[i, i + 1],
+            )
+            for i in range(3)
+        ]
+        second_part = [
+            can.Message(
+                timestamp=1700000003.0 + i,
+                arbitration_id=0x303 + i,
+                data=[i + 3, i + 4],
+            )
+            for i in range(3)
+        ]
+        with can.BLFWriter(
+            self.test_file_name, compression_level=0, max_container_size=32
+        ) as writer:
+            for message in first_part:
+                writer(message)
+
+        with can.BLFWriter(
+            self.test_file_name,
+            append=True,
+            compression_level=0,
+            max_container_size=32,
+        ) as writer:
+            for message in second_part:
+                writer(message)
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, len(first_part) + len(second_part))
+            self.assertEqual(reader._tail, b"")
+        self.assertMessagesEqual(first_part + second_part, read_messages)
+
+    @parameterized.expand([(0,), (-1,)])
+    def test_non_positive_max_container_size_terminates(self, max_container_size):
+        messages = [
+            can.Message(timestamp=1700000000.0, arbitration_id=0x123, data=[1, 2, 3]),
+            can.Message(timestamp=1700000001.0, arbitration_id=0x456, data=[4, 5, 6]),
+        ]
+        with can.BLFWriter(self.test_file_name, compression_level=0) as writer:
+            writer.max_container_size = max_container_size
+            for message in messages:
+                writer(message)
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, len(messages))
+            self.assertEqual(reader._tail, b"")
+        self.assertMessagesEqual(messages, read_messages)
+
+    def test_stop_called_twice(self):
+        msg = can.Message(timestamp=1700000000.0, arbitration_id=0x123, data=[1, 2, 3])
+        writer = can.BLFWriter(self.test_file_name)
+        writer(msg)
+        writer.stop()
+        writer.stop()
+
+        with can.BLFReader(self.test_file_name) as reader:
+            self.assertMessagesEqual([msg], list(reader))
+
+    def test_direct_flush_drains_all_containers(self):
+        messages = [
+            can.Message(
+                timestamp=1700000000.0 + i,
+                arbitration_id=0x400 + i,
+                data=[i],
+            )
+            for i in range(4)
+        ]
+        with can.BLFWriter(self.test_file_name, compression_level=0) as writer:
+            for message in messages:
+                writer(message)
+            writer.max_container_size = 32
+            writer._flush()
+            self.assertEqual(writer._buffer_size, 0)
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, len(messages))
+            self.assertEqual(reader._tail, b"")
+        self.assertMessagesEqual(messages, read_messages)
+
+    def test_flush_preserves_unwritten_chunk_on_compression_error(self):
+        messages = [
+            can.Message(timestamp=1700000000.0, arbitration_id=0x123, data=[1, 2, 3]),
+            can.Message(timestamp=1700000001.0, arbitration_id=0x456, data=[4, 5, 6]),
+        ]
+        writer = can.BLFWriter(self.test_file_name, compression_level=99)
+        try:
+            for message in messages:
+                writer(message)
+            buffered_before = writer._buffer_size
+            writer.max_container_size = 32
+            with self.assertRaises(blf.zlib.error):
+                writer._flush()
+            self.assertEqual(writer._buffer_size, buffered_before)
+            writer.compression_level = 0
+        finally:
+            writer.stop()
+
+        with can.BLFReader(self.test_file_name) as reader:
+            read_messages = list(reader)
+            self.assertEqual(reader.object_count, len(messages))
+            self.assertEqual(reader._tail, b"")
+        self.assertMessagesEqual(messages, read_messages)
+
     def _prepend_blf_object(self, header_version, obj_type, obj_size):
         with can.BLFWriter(self.test_file_name, compression_level=0) as writer:
             writer(can.Message(arbitration_id=0x456, data=range(8)))
