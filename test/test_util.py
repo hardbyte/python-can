@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+import time
 import unittest
 import warnings
 
@@ -282,6 +283,25 @@ class TestChannel2Int(unittest.TestCase):
         self.assertEqual(None, channel2int("can"))
         self.assertEqual(None, channel2int("can0a"))
 
+    def test_channel2int_long_non_matching_channel(self) -> None:
+        for channel in ("0" * 100_000 + "x",):
+            with self.subTest(length=len(channel)):
+                start = time.perf_counter()
+                self.assertIsNone(channel2int(channel))
+
+                # A correct implementation returns in microseconds, so this
+                # bound leaves a margin of roughly 20,000x or more.
+                self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_channel2int_newline(self) -> None:
+        self.assertEqual(0, channel2int("can0\n"))
+        self.assertIsNone(channel2int("a\n12"))
+        self.assertIsNone(channel2int("\n12"))
+
+    def test_channel2int_unicode_digits(self) -> None:
+        self.assertIsNone(channel2int("a²"))
+        self.assertEqual(12, channel2int("１２"))  # noqa: RUF001
+
 
 class TestCheckAdjustTimingClock(unittest.TestCase):
     def test_adjust_timing(self):
@@ -384,6 +404,15 @@ class TestCastFromString(unittest.TestCase):
         self.assertEqual(10.0, cast_from_string(".1e2"))
         self.assertEqual(0.001, cast_from_string(".1e-2"))
         self.assertEqual(-0.001, cast_from_string("-.1e-2"))
+        self.assertEqual(100.0, cast_from_string("1e2"))
+        self.assertEqual(100.0, cast_from_string("1E2"))
+        self.assertEqual(500000.0, cast_from_string("500e3"))
+        self.assertEqual(1.0, cast_from_string("1."))
+        self.assertEqual(-0.015, cast_from_string("-1.5E-2"))
+        self.assertEqual("1e", cast_from_string("1e"))
+        self.assertEqual("e2", cast_from_string("e2"))
+        self.assertEqual("nan", cast_from_string("nan"))
+        self.assertEqual("inf", cast_from_string("inf"))
         self.assertEqual("text", cast_from_string("text"))
         self.assertEqual("", cast_from_string(""))
         self.assertEqual("can0", cast_from_string("can0"))
