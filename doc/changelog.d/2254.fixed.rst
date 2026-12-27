@@ -1,2 +1,5 @@
 Fixed ``with can.ThreadSafeBus(...) as bus`` returning the wrapped bus, and ``for msg in bus`` reading from it. Both
-bypassed the locks of the ``ThreadSafeBus``.
+bypassed the locks of the ``ThreadSafeBus``. Iteration now uses ``ThreadSafeBus.recv()`` and ignores an ``__iter__()``
+of the wrapped bus. ``ThreadSafeBus.flush_tx_buffer()`` accepts the arguments of the wrapped bus, and
+``ThreadSafeBus.send()`` without a timeout uses the default of the wrapped bus. ``neovi`` now only waits for the
+acknowledgement with a positive timeout or ``timeout=None``.
