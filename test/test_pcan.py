@@ -2,6 +2,7 @@
 Test for PCAN Interface
 """
 
+import contextlib
 import ctypes
 import importlib.util
 import struct
@@ -749,6 +750,108 @@ class TestPCANBus(unittest.TestCase):
         self.mock_pcan.SetValue = Mock(return_value=PCAN_ERROR_INITIALIZE)
         with self.assertRaises(CanInitializationError):
             self.bus = can.Bus(interface="pcan", auto_reset=True)
+        self.mock_pcan.Uninitialize.assert_called_once_with(PCAN_USBBUS1)
+
+    @parameterized.expand(
+        [
+            ("error_frames", False, {}),
+            ("fd_error_frames", True, {}),
+            ("echo_frames", False, {"receive_own_messages": True}),
+            ("auto_reset", False, {"auto_reset": True}),
+            ("receive_event", False, {}),
+            ("super_init", False, {}),
+            ("caution", False, {}),
+        ]
+    )
+    def test_reconnect_after_init_failure(self, failure_mode, fd, extra_kwargs):
+        initialized = set()
+        fail_next = True
+
+        def initialize(channel, *_args):
+            nonlocal fail_next
+            if channel.value in initialized:
+                return PCAN_ERROR_INITIALIZE
+            initialized.add(channel.value)
+            if failure_mode == "caution" and fail_next:
+                fail_next = False
+                return PCAN_ERROR_CAUTION
+            return PCAN_ERROR_OK
+
+        def set_value(_channel, parameter, _value):
+            nonlocal fail_next
+            target = {
+                "error_frames": PCAN_ALLOW_ERROR_FRAMES,
+                "fd_error_frames": PCAN_ALLOW_ERROR_FRAMES,
+                "echo_frames": PCAN_ALLOW_ECHO_FRAMES,
+                "auto_reset": PCAN_BUSOFF_AUTORESET,
+                "receive_event": PCAN_RECEIVE_EVENT,
+            }.get(failure_mode)
+            if fail_next and target is not None and parameter == target:
+                fail_next = False
+                return PCAN_ERROR_ILLOPERATION
+            return PCAN_ERROR_OK
+
+        def uninitialize(channel):
+            initialized.discard(channel.value)
+            return PCAN_ERROR_OK
+
+        self.mock_pcan.Initialize.side_effect = initialize
+        self.mock_pcan.InitializeFD.side_effect = initialize
+        self.mock_pcan.SetValue.side_effect = set_value
+        self.mock_pcan.Uninitialize.side_effect = uninitialize
+
+        def fail_set_filters(_self, _filters=None):
+            nonlocal fail_next
+            if fail_next:
+                fail_next = False
+                raise RuntimeError("filter setup failed")
+
+        with (
+            patch("can.interfaces.pcan.pcan.platform.system", return_value="Windows"),
+            patch.object(pcan_module, "HAS_EVENTS", True),
+            patch.object(pcan_module, "IS_WINDOWS", True),
+            patch.object(pcan_module, "IS_LINUX", False),
+            patch.object(pcan_module, "CreateEvent", return_value=1, create=True),
+        ):
+            expected_exc = (
+                RuntimeError if failure_mode == "super_init" else CanInitializationError
+            )
+            ctx = (
+                patch.object(can.bus.BusABC, "set_filters", fail_set_filters)
+                if failure_mode == "super_init"
+                else contextlib.nullcontext()
+            )
+            with ctx, self.assertRaises(expected_exc):
+                can.Bus(interface="pcan", channel="PCAN_USBBUS1", fd=fd, **extra_kwargs)
+
+            self.assertNotIn(PCAN_USBBUS1.value, initialized)
+            self.bus = can.Bus(
+                interface="pcan", channel="PCAN_USBBUS1", fd=fd, **extra_kwargs
+            )
+            self.assertIn(PCAN_USBBUS1.value, initialized)
+
+    def test_initialize_failure_does_not_uninitialize_existing_channel(self):
+        initialized = set()
+
+        def initialize(channel, *_args):
+            if channel.value in initialized:
+                return PCAN_ERROR_INITIALIZE
+            initialized.add(channel.value)
+            return PCAN_ERROR_OK
+
+        def uninitialize(channel):
+            initialized.discard(channel.value)
+            return PCAN_ERROR_OK
+
+        self.mock_pcan.Initialize.side_effect = initialize
+        self.mock_pcan.Uninitialize.side_effect = uninitialize
+
+        self.bus = can.Bus(interface="pcan", channel="PCAN_USBBUS1")
+        with self.assertRaises(CanInitializationError):
+            can.Bus(interface="pcan", channel="PCAN_USBBUS1")
+
+        self.assertIn(PCAN_USBBUS1.value, initialized)
+        self.mock_pcan.Uninitialize.assert_not_called()
 
     def test_peak_fd_bus_constructor_regression(self):
         # Tests that the following issue has been fixed:

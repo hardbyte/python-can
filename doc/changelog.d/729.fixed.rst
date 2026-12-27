@@ -1,0 +1,1 @@
+Fixed :class:`~can.interfaces.pcan.PcanBus` leaving a channel initialized when setup fails after ``Initialize`` or ``InitializeFD``, which blocked subsequent reconnect attempts in the same process.
