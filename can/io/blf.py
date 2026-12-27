@@ -622,9 +622,9 @@ class BLFWriter(BinaryIOMessageWriter):
         self._buffer_size += obj_size + padding_size
         self.object_count += 1
         if self._buffer_size >= self.max_container_size:
-            self._flush()
+            self._flush(complete=False)
 
-    def _flush(self) -> None:
+    def _flush(self, *, complete: bool = True) -> None:
         """Compresses and writes data in the buffer to file."""
         if self.file.closed:
             return
@@ -632,30 +632,48 @@ class BLFWriter(BinaryIOMessageWriter):
         if not buffer:
             # Nothing to write
             return
-        uncompressed_data = memoryview(buffer)[: self.max_container_size]
-        # Save data that comes after max size to next container
-        tail = buffer[self.max_container_size :]
-        self._buffer = [tail]
-        self._buffer_size = len(tail)
-        if not self.compression_level:
-            data: "bytes | memoryview[int]" = uncompressed_data  # noqa: UP037
-            method = NO_COMPRESSION
-        else:
-            data = zlib.compress(uncompressed_data, self.compression_level)
-            method = ZLIB_DEFLATE
-        obj_size = OBJ_HEADER_BASE_STRUCT.size + LOG_CONTAINER_STRUCT.size + len(data)
-        base_header = OBJ_HEADER_BASE_STRUCT.pack(
-            b"LOBJ", OBJ_HEADER_BASE_STRUCT.size, 1, obj_size, LOG_CONTAINER
-        )
-        container_header = LOG_CONTAINER_STRUCT.pack(method, len(uncompressed_data))
-        self.file.write(base_header)
-        self.file.write(container_header)
-        self.file.write(data)
-        # Write padding bytes
-        self.file.write(b"\x00" * (obj_size % 4))
-        self.uncompressed_size += OBJ_HEADER_BASE_STRUCT.size
-        self.uncompressed_size += LOG_CONTAINER_STRUCT.size
-        self.uncompressed_size += len(uncompressed_data)
+        self._buffer = []
+        self._buffer_size = 0
+        chunk_size = self.max_container_size
+        if chunk_size <= 0:
+            chunk_size = len(buffer)
+        offset = 0
+        end = len(buffer)
+        try:
+            with memoryview(buffer) as view:
+                while offset < end and (complete or end - offset >= chunk_size):
+                    uncompressed_data = view[offset : offset + chunk_size]
+                    if not self.compression_level:
+                        data: bytes | memoryview = uncompressed_data
+                        method = NO_COMPRESSION
+                    else:
+                        data = zlib.compress(uncompressed_data, self.compression_level)
+                        method = ZLIB_DEFLATE
+                    obj_size = (
+                        OBJ_HEADER_BASE_STRUCT.size
+                        + LOG_CONTAINER_STRUCT.size
+                        + len(data)
+                    )
+                    base_header = OBJ_HEADER_BASE_STRUCT.pack(
+                        b"LOBJ", OBJ_HEADER_BASE_STRUCT.size, 1, obj_size, LOG_CONTAINER
+                    )
+                    container_header = LOG_CONTAINER_STRUCT.pack(
+                        method, len(uncompressed_data)
+                    )
+                    self.file.write(base_header)
+                    self.file.write(container_header)
+                    self.file.write(data)
+                    # Write padding bytes
+                    self.file.write(b"\x00" * (obj_size % 4))
+                    self.uncompressed_size += OBJ_HEADER_BASE_STRUCT.size
+                    self.uncompressed_size += LOG_CONTAINER_STRUCT.size
+                    self.uncompressed_size += len(uncompressed_data)
+                    offset += len(uncompressed_data)
+        finally:
+            if offset < end:
+                tail = buffer[offset:]
+                self._buffer = [tail]
+                self._buffer_size = len(tail)
 
     def file_size(self) -> int:
         """Return an estimate of the current file size in bytes."""
@@ -663,6 +681,8 @@ class BLFWriter(BinaryIOMessageWriter):
 
     def stop(self) -> None:
         """Stops logging and closes the file."""
+        if self.file.closed:
+            return
         self._flush()
         if self.file.seekable():
             filesize = self.file.tell()
