@@ -782,6 +782,25 @@ class TestAscFileFormat(ReaderWriterTest):
     def test_read_no_triggerblock(self):
         _msg_list = self._read_log_file("issue_1256.asc")
 
+    def test_relative_timestamps_without_triggerblock(self):
+        content = (
+            "date Mon Oct 12 06:42:09 PM 2026\n"
+            "base hex timestamps relative\n"
+            "internal events logged\n"
+            "0.250000 1 123 Rx d 1 01\n"
+            "0.500000 1 124 Rx d 1 02\n"
+        )
+        start = datetime(2026, 10, 12, 18, 42, 9, tzinfo=UTC).timestamp()
+        with can.ASCReader(
+            StringIO(content), relative_timestamp=False, tz=UTC
+        ) as reader:
+            self.assertEqual(
+                [msg.timestamp for msg in reader], [start + 0.25, start + 0.75]
+            )
+
+        with can.ASCReader(StringIO(content)) as reader:
+            self.assertEqual([msg.timestamp for msg in reader], [0.25, 0.5])
+
     def test_read_can_dlc_greater_than_8(self):
         msg_list = self._read_log_file("issue_1299.asc")
         # A Classical CAN frame with a raw DLC of 9 to 15 carries 8 bytes
