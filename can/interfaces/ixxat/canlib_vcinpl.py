@@ -833,16 +833,27 @@ class IXXATBus(BusABC):
         modifier_callback: Callable[[Message], None] | None = None,
     ) -> CyclicSendTaskABC:
         """Send a message using built-in cyclic transmit list functionality."""
-        if modifier_callback is None:
-            if self._scheduler is None:
-                self._scheduler = HANDLE()
-                _canlib.canSchedulerOpen(
-                    self._device_handle, self.channel, self._scheduler
-                )
-                caps = structures.CANCAPABILITIES()
-                _canlib.canSchedulerGetCaps(self._scheduler, caps)
+        reason = None
+        if modifier_callback is not None:
+            reason = "when the `modifier_callback` argument is given"
+        elif not (
+            self._channel_capabilities.dwFeatures & constants.CAN_FEATURE_SCHEDULER
+        ):
+            reason = "because the hardware does not support `CAN_FEATURE_SCHEDULER`"
+        elif self._scheduler is None:
+            scheduler = HANDLE()
+            _canlib.canSchedulerOpen(self._device_handle, self.channel, scheduler)
+            caps = structures.CANCAPABILITIES()
+            _canlib.canSchedulerGetCaps(scheduler, caps)
+            if caps.dwCmsDivisor == 0:
+                _canlib.canSchedulerClose(scheduler)
+                reason = "because the hardware scheduler reports `dwCmsDivisor == 0`"
+            else:
                 self._scheduler_resolution = caps.dwClockFreq / caps.dwCmsDivisor
-                _canlib.canSchedulerActivate(self._scheduler, constants.TRUE)
+                _canlib.canSchedulerActivate(scheduler, constants.TRUE)
+                self._scheduler = scheduler
+
+        if reason is None:
             return CyclicSendTask(
                 self._scheduler,
                 msgs,
@@ -855,7 +866,7 @@ class IXXATBus(BusABC):
         # fallback to thread based cyclic task
         warnings.warn(
             f"{self.__class__.__name__} falls back to a thread-based cyclic task, "
-            "when the `modifier_callback` argument is given.",
+            f"{reason}.",
             stacklevel=3,
         )
         return BusABC._send_periodic_internal(

@@ -1,0 +1,1 @@
+Fixed :class:`~can.interfaces.ixxat.IXXATBus` raising ``ZeroDivisionError`` in ``send_periodic()`` on hardware without ``CAN_FEATURE_SCHEDULER`` or with ``dwCmsDivisor == 0``: both IXXAT backends now fall back to a thread-based cyclic send task with a warning.
