@@ -111,11 +111,10 @@ class ASCReader(TextIOMessageReader):
                 continue
 
             if base_match:
-                base = base_match.group("base")
-                timestamp_format = base_match.group("timestamp_format")
-                self.base = base
+                self.base = base_match.group("base").lower()
                 self._converted_base = self._check_base(self.base)
-                self.timestamps_format = timestamp_format or "absolute"
+                timestamp_format = base_match.group("timestamp_format")
+                self.timestamps_format = (timestamp_format or "absolute").lower()
                 continue
 
             if comment_match:
