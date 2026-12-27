@@ -15,6 +15,7 @@ TODO: correctly set preserves_channel and adds_default_channel
 import locale
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -2313,6 +2314,28 @@ class TestSqliteDatabaseFormat(ReaderWriterTest):
 
         with self.reader_constructor(self.test_file_name) as reader:
             self.assertEqual([msg.arbitration_id for msg in reader], list(range(count)))
+
+    def test_writer_thread_error_raised_on_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing_dir_db = Path(directory) / "nonexistent" / "capture.db"
+            writer = self.writer_constructor(missing_dir_db)
+            writer.on_message_received(can.Message(arbitration_id=0x123))
+            with self.assertRaises(sqlite3.OperationalError):
+                writer.stop()
+
+    def test_table_name_with_hyphen(self):
+        msg = can.Message(timestamp=1.0, arbitration_id=0x123, data=b"\x01\x02")
+        with self.writer_constructor(
+            self.test_file_name, table_name="my-messages"
+        ) as writer:
+            writer.on_message_received(msg)
+
+        with self.reader_constructor(
+            self.test_file_name, table_name="my-messages"
+        ) as reader:
+            self.assertEqual(len(reader), 1)
+            self.assertMessagesEqual([msg], list(reader))
+            self.assertMessagesEqual([msg], list(reader.read_all()))
 
 
 class TestPrinter(unittest.TestCase):
