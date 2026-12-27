@@ -12,6 +12,7 @@ import sys
 import unittest
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 from unittest import mock
 from unittest.mock import Mock
 
@@ -20,6 +21,27 @@ import pytest
 import can
 import can.cli
 import can.logger
+
+
+@pytest.mark.parametrize(
+    ("factory", "options"),
+    [(can.Logger, {"timestamps_format": "invalid"}), (can.LogReader, {"base": "invalid"})],
+)
+def test_close_gzip_on_constructor_error(factory, options):
+    with mock.patch("gzip.open", return_value=StringIO()) as opener:
+        with pytest.raises(ValueError):
+            factory("example.asc.gz", **options)
+        assert opener.return_value.closed
+
+
+def test_gzip_stream_ownership(tmp_path):
+    path = tmp_path / "roundtrip.log.gz"
+    with can.Logger(path) as writer:
+        writer(can.Message(arbitration_id=0x123, is_extended_id=False, data=[42]))
+    with can.LogReader(path) as reader:
+        [message] = reader
+    assert message.arbitration_id == 0x123
+    assert message.data == b"\x2a"
 
 
 class TestLoggerScriptModule(unittest.TestCase):

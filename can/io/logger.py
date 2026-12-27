@@ -7,6 +7,7 @@ import os
 import pathlib
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from functools import cache
 from types import TracebackType
@@ -91,15 +92,17 @@ def _compress(filename: StringPathLike, **kwargs: Any) -> FileIOMessageWriter[An
     logger_type = _get_logger_for_suffix(real_suffix)
     append = kwargs.get("append", False)
 
-    if issubclass(logger_type, BinaryIOMessageWriter):
-        return logger_type(
-            file=gzip.open(filename=filename, mode="ab" if append else "wb"), **kwargs
-        )
-
-    elif issubclass(logger_type, TextIOMessageWriter):
-        return logger_type(
-            file=gzip.open(filename=filename, mode="at" if append else "wt"), **kwargs
-        )
+    with ExitStack() as stack:
+        if issubclass(logger_type, BinaryIOMessageWriter):
+            binary = stack.enter_context(gzip.open(filename, mode="ab" if append else "wb"))
+            writer = logger_type(file=binary, **kwargs)
+            stack.pop_all()  # The writer now owns the stream.
+            return writer
+        if issubclass(logger_type, TextIOMessageWriter):
+            text = stack.enter_context(gzip.open(filename, mode="at" if append else "wt"))
+            text_writer = logger_type(file=text, **kwargs)
+            stack.pop_all()
+            return text_writer
 
     raise ValueError(
         f"The file type {real_suffix} is currently incompatible with gzip."

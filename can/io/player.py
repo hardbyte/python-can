@@ -8,6 +8,7 @@ import gzip
 import pathlib
 import time
 from collections.abc import Generator, Iterable
+from contextlib import ExitStack
 from functools import cache
 from typing import (
     Any,
@@ -72,10 +73,17 @@ def _decompress(filename: StringPathLike, **kwargs: Any) -> MessageReader:
     real_suffix = suffixes[-2].lower()
     reader_type = _get_logger_for_suffix(real_suffix)
 
-    if issubclass(reader_type, TextIOMessageReader):
-        return reader_type(gzip.open(filename, mode="rt"), **kwargs)
-    elif issubclass(reader_type, BinaryIOMessageReader):
-        return reader_type(gzip.open(filename, mode="rb"), **kwargs)
+    with ExitStack() as stack:
+        if issubclass(reader_type, TextIOMessageReader):
+            text = stack.enter_context(gzip.open(filename, mode="rt"))
+            reader = reader_type(text, **kwargs)
+            stack.pop_all()  # The reader now owns the stream.
+            return reader
+        if issubclass(reader_type, BinaryIOMessageReader):
+            binary = stack.enter_context(gzip.open(filename, mode="rb"))
+            binary_reader = reader_type(binary, **kwargs)
+            stack.pop_all()
+            return binary_reader
 
     raise ValueError(
         f"No read support for unknown log format \"{''.join(suffixes[-2:])}\""
