@@ -49,6 +49,7 @@ from .basic import (
     PCAN_DICT_STATUS,
     PCAN_ERROR_BUSHEAVY,
     PCAN_ERROR_BUSLIGHT,
+    PCAN_ERROR_CAUTION,
     PCAN_ERROR_ILLDATA,
     PCAN_ERROR_OK,
     PCAN_ERROR_QRCVEMPTY,
@@ -378,58 +379,65 @@ class PcanBus(BusABC):
                 self.m_PcanHandle, pcan_bitrate, hwtype, ioport, interrupt
             )
 
-        if result != PCAN_ERROR_OK:
+        if result not in (PCAN_ERROR_OK, PCAN_ERROR_CAUTION):
             raise PcanCanInitializationError(self._get_formatted_error(result))
 
-        result = self.m_objPCANBasic.SetValue(
-            self.m_PcanHandle, PCAN_ALLOW_ERROR_FRAMES, PCAN_PARAMETER_ON
-        )
-
-        if result != PCAN_ERROR_OK:
-            if platform.system() != "Darwin":
-                raise PcanCanInitializationError(self._get_formatted_error(result))
-            else:
-                # TODO Remove Filter when MACCan actually supports it:
-                #  https://github.com/mac-can/PCBUSB-Library/
-                log.debug(
-                    "Ignoring error. PCAN_ALLOW_ERROR_FRAMES is still unsupported by OSX Library PCANUSB v0.11.2"
-                )
-
-        if receive_own_messages:
-            result = self.m_objPCANBasic.SetValue(
-                self.m_PcanHandle, PCAN_ALLOW_ECHO_FRAMES, PCAN_PARAMETER_ON
-            )
-
+        try:
             if result != PCAN_ERROR_OK:
                 raise PcanCanInitializationError(self._get_formatted_error(result))
 
-        if kwargs.get("auto_reset", False):
             result = self.m_objPCANBasic.SetValue(
-                self.m_PcanHandle, PCAN_BUSOFF_AUTORESET, PCAN_PARAMETER_ON
+                self.m_PcanHandle, PCAN_ALLOW_ERROR_FRAMES, PCAN_PARAMETER_ON
             )
 
             if result != PCAN_ERROR_OK:
-                raise PcanCanInitializationError(self._get_formatted_error(result))
+                if platform.system() != "Darwin":
+                    raise PcanCanInitializationError(self._get_formatted_error(result))
+                else:
+                    # TODO Remove Filter when MACCan actually supports it:
+                    #  https://github.com/mac-can/PCBUSB-Library/
+                    log.debug(
+                        "Ignoring error. PCAN_ALLOW_ERROR_FRAMES is still unsupported by OSX Library PCANUSB v0.11.2"
+                    )
 
-        if HAS_EVENTS:
-            if IS_WINDOWS:
-                self._recv_event = CreateEvent(None, 0, 0, None)
+            if receive_own_messages:
                 result = self.m_objPCANBasic.SetValue(
-                    self.m_PcanHandle, PCAN_RECEIVE_EVENT, self._recv_event
-                )
-            elif IS_LINUX:
-                result, self._recv_event = self.m_objPCANBasic.GetValue(
-                    self.m_PcanHandle, PCAN_RECEIVE_EVENT
+                    self.m_PcanHandle, PCAN_ALLOW_ECHO_FRAMES, PCAN_PARAMETER_ON
                 )
 
-            if result != PCAN_ERROR_OK:
-                raise PcanCanInitializationError(self._get_formatted_error(result))
+                if result != PCAN_ERROR_OK:
+                    raise PcanCanInitializationError(self._get_formatted_error(result))
 
-        super().__init__(
-            channel=channel,
-            bitrate=bitrate,
-            **kwargs,
-        )
+            if kwargs.get("auto_reset", False):
+                result = self.m_objPCANBasic.SetValue(
+                    self.m_PcanHandle, PCAN_BUSOFF_AUTORESET, PCAN_PARAMETER_ON
+                )
+
+                if result != PCAN_ERROR_OK:
+                    raise PcanCanInitializationError(self._get_formatted_error(result))
+
+            if HAS_EVENTS:
+                if IS_WINDOWS:
+                    self._recv_event = CreateEvent(None, 0, 0, None)
+                    result = self.m_objPCANBasic.SetValue(
+                        self.m_PcanHandle, PCAN_RECEIVE_EVENT, self._recv_event
+                    )
+                elif IS_LINUX:
+                    result, self._recv_event = self.m_objPCANBasic.GetValue(
+                        self.m_PcanHandle, PCAN_RECEIVE_EVENT
+                    )
+
+                if result != PCAN_ERROR_OK:
+                    raise PcanCanInitializationError(self._get_formatted_error(result))
+
+            super().__init__(
+                channel=channel,
+                bitrate=bitrate,
+                **kwargs,
+            )
+        except BaseException:
+            self.m_objPCANBasic.Uninitialize(self.m_PcanHandle)
+            raise
 
     def _find_channel_by_dev_id(self, device_id):
         """
