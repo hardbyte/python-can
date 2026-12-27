@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from threading import RLock
 from typing import TYPE_CHECKING, Any, cast
 
@@ -75,13 +76,27 @@ class ThreadSafeBus(
         # worker threads must share the lock used by explicit sends.
         self._self_wrapped._lock_send_periodic = self._self_lock_send  # type: ignore[assignment]
 
+    # Without these two methods, ObjectProxy uses those of the wrapped bus, and
+    # "with" and "for" bypass the locks.
+    def __enter__(self) -> Any:
+        self._self_wrapped.__enter__()
+        return self
+
+    def __iter__(self) -> Iterator[Message]:
+        while True:
+            msg = self.recv(timeout=1.0)
+            if msg is not None:
+                yield msg
+
     def recv(self, timeout: float | None = None) -> Message | None:
         with self._self_lock_recv:
             return self._self_wrapped.recv(timeout=timeout)
 
-    def send(self, msg: Message, timeout: float | None = None) -> None:
+    # Other arguments than the message are passed on, as their defaults and names
+    # differ between the interfaces. The default timeout of neovi is 0, for example.
+    def send(self, msg: Message, *args: Any, **kwargs: Any) -> None:
         with self._self_lock_send:
-            return self._self_wrapped.send(msg=msg, timeout=timeout)
+            return self._self_wrapped.send(msg, *args, **kwargs)
 
     @property
     def filters(self) -> typechecking.CanFilters | None:
@@ -97,9 +112,9 @@ class ThreadSafeBus(
         with self._self_lock_recv:
             return self._self_wrapped.set_filters(filters=filters)
 
-    def flush_tx_buffer(self) -> None:
+    def flush_tx_buffer(self, *args: Any, **kwargs: Any) -> None:
         with self._self_lock_send:
-            return self._self_wrapped.flush_tx_buffer()
+            return self._self_wrapped.flush_tx_buffer(*args, **kwargs)
 
     def shutdown(self) -> None:
         with self._self_lock_send, self._self_lock_recv:

@@ -8,6 +8,7 @@ import random
 import socket
 import unittest
 from multiprocessing.dummy import Pool as ThreadPool
+from threading import Event, Semaphore
 from time import sleep, time
 from unittest.mock import patch
 
@@ -444,6 +445,69 @@ class TestThreadSafeBus(Back2BackTestCase):
         sender_pool.join()
         receiver_pool.close()
         receiver_pool.join()
+
+    def test_iteration_waits_for_recv(self):
+        """A for loop over the bus takes the receive lock, like recv()."""
+        first_entered, release_first = Event(), Event()
+        calls = []
+
+        def observed_recv(timeout):
+            calls.append(timeout)
+            first_entered.set()
+            release_first.wait(5)
+            return can.Message(), True
+
+        class ObservedLock:
+            def __init__(self, lock):
+                self.lock = lock
+                self.requests = Semaphore(0)
+
+            def __enter__(self):
+                self.requests.release()
+                return self.lock.__enter__()
+
+            def __exit__(self, *args):
+                return self.lock.__exit__(*args)
+
+        lock = self.bus2._self_lock_recv = ObservedLock(self.bus2._self_lock_recv)
+        receivers = [ThreadPool(1) for _ in range(3)]
+        messages = iter(self.bus2)
+        wrapped_bus = self.bus2.__wrapped__
+        with patch.object(wrapped_bus, "_recv_internal", side_effect=observed_recv):
+            first = receivers[0].apply_async(self.bus2.recv)
+            self.assertTrue(first_entered.wait(5))
+            self.assertTrue(lock.requests.acquire(timeout=5))
+            second = receivers[1].apply_async(next, (messages,))
+            self.assertTrue(lock.requests.acquire(timeout=5))
+            self.assertEqual(len(calls), 1)
+            release_first.set()
+            self.assertIsNotNone(first.get(5))
+            self.assertIsNotNone(second.get(5))
+            # the loop doesn't keep the lock while it handles a message
+            third = receivers[2].apply_async(self.bus2.recv)
+            self.assertIsNotNone(third.get(5))
+        for receiver in receivers:
+            receiver.close()
+            receiver.join()
+
+    def test_iteration_continues_after_timeout(self):
+        message = can.Message()
+        wrapped_bus = self.bus2.__wrapped__
+        with patch.object(wrapped_bus, "recv", side_effect=[None, message]):
+            self.assertIs(next(iter(self.bus2)), message)
+
+    def test_arguments_of_wrapped_bus(self):
+        """The wrapped bus uses its own defaults, and it can have more arguments."""
+        message = can.Message()
+        wrapped_bus = self.bus1.__wrapped__
+        with patch.object(wrapped_bus, "send") as send:
+            self.bus1.send(message)
+            send.assert_called_once_with(message)
+            self.bus1.send(message, timeout=None)
+            send.assert_called_with(message, timeout=None)
+        with patch.object(wrapped_bus, "flush_tx_buffer") as flush_tx_buffer:
+            self.bus1.flush_tx_buffer(channel=1)
+            flush_tx_buffer.assert_called_once_with(channel=1)
 
     def test_state_while_recv_blocks(self):
         """Reading state and protocol does not wait for a blocked recv() (#1891)."""
