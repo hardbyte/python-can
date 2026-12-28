@@ -102,10 +102,10 @@ class CanutilsLogReader(TextIOMessageReader):
                 # the raw DLC is only valid right after 8 data bytes; dlc stays 8
                 if not is_fd and data[16:17] == CC_DLC_DELIM:
                     data = data[:16]
-                dlc = len(data) // 2
-                data_bin = bytearray()
-                for i in range(0, len(data), 2):
-                    data_bin.append(int(data[i : (i + 2)], 16))
+                # fromhex rejects odd-length data instead of silently
+                # turning a trailing nibble into an extra byte
+                data_bin = bytearray.fromhex(data)
+                dlc = len(data_bin)
 
             # error frames carry their error class bits in the identifier
             yield Message(
