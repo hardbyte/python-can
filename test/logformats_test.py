@@ -1674,12 +1674,44 @@ class TestCsvFileFormat(ReaderWriterTest):
         super()._setup_instance_helper(
             can.CSVWriter,
             can.CSVReader,
-            check_fd=False,
+            check_fd=True,
             test_append=True,
             check_comments=False,
             preserves_channel=False,
             adds_default_channel=None,
         )
+
+    def test_read_file_without_fd_columns(self):
+        """files written by older versions have seven columns"""
+        header = "timestamp,arbitration_id,extended,remote,error,dlc,data\n"
+        with open(self.test_file_name, "w", encoding="utf-8") as file:
+            file.write(header + "1.5,0x123,0,0,0,2,qrs=\n")
+
+        # the new rows are longer than the old header
+        fd_message = can.Message(
+            timestamp=2.5,
+            arbitration_id=0x456,
+            is_extended_id=False,
+            is_fd=True,
+            bitrate_switch=True,
+            data=bytes(range(12)),
+        )
+        with can.CSVWriter(self.test_file_name, append=True) as writer:
+            writer(fd_message)
+
+        with can.CSVReader(self.test_file_name) as reader:
+            old, new = list(reader)
+
+        self.assertMessageEqual(
+            old,
+            can.Message(
+                timestamp=1.5,
+                arbitration_id=0x123,
+                is_extended_id=False,
+                data=b"\xaa\xbb",
+            ),
+        )
+        self.assertMessageEqual(new, fd_message)
 
 
 @unittest.skipIf(asammdf is None, "MF4 is unavailable")
