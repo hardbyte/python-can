@@ -563,7 +563,10 @@ def cast_from_string(string_val: str) -> str | int | float | bool:
         # value is integer
         return int(string_val)
 
-    if re.match(r"^[-+]?\d*\.\d+(?:e[-+]?\d+)?$", string_val):
+    if re.match(
+        r"^[-+]?(?:(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)$",
+        string_val,
+    ):
         # value is float
         return float(string_val)
 
