@@ -69,7 +69,7 @@ class ASCReader(TextIOMessageReader):
             Timezone for absolute timestamps. Defaults to ``None``, which
             means local time, including daylight saving time.
         """
-        super().__init__(file, mode="r")
+        super().__init__(file, mode="r", **kwargs)
 
         if not self.file:
             raise ValueError("The given file cannot be None")
@@ -488,7 +488,7 @@ class ASCWriter(TextIOMessageWriter):
                 f"{self.__class__.__name__} is currently not equipped to "
                 f"append messages to an existing file."
             )
-        super().__init__(file, mode="w")
+        super().__init__(file, mode="w", **kwargs)
 
         self._timezone = tz
         self.channel = channel

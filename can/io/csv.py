@@ -38,7 +38,7 @@ class CSVReader(TextIOMessageReader):
                      If this is a file-like object, is has to opened in text
                      read mode, not binary read mode.
         """
-        super().__init__(file, mode="r")
+        super().__init__(file, mode="r", **kwargs)
 
     def __iter__(self) -> Generator[Message, None, None]:
         # skip the header line
@@ -102,7 +102,7 @@ class CSVWriter(TextIOMessageWriter):
                             the file is truncated and starts with a newly
                             written header line
         """
-        super().__init__(file, mode="a" if append else "w")
+        super().__init__(file, mode="a" if append else "w", **kwargs)
 
         # Write a header row
         if not append:
