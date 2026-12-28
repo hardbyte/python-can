@@ -2385,6 +2385,18 @@ class TestTrcFileFormatBase(ReaderWriterTest):
 class TestTrcFileFormatGen(TestTrcFileFormatBase):
     """Generic tests for can.TRCWriter and can.TRCReader with different file versions"""
 
+    def test_append_is_rejected_and_keeps_the_file(self):
+        with can.TRCWriter(self.test_file_name) as writer:
+            writer(can.Message(data=[1]))
+        with open(self.test_file_name, "rb") as file:
+            content = file.read()
+
+        with self.assertRaises(ValueError):
+            can.TRCWriter(self.test_file_name, append=True)
+
+        with open(self.test_file_name, "rb") as file:
+            self.assertEqual(file.read(), content)
+
     def test_fd_and_remote_frame_types(self):
         messages = [
             can.Message(is_fd=True, data=bytes(12)),

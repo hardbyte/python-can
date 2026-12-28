@@ -304,7 +304,14 @@ class TRCWriter(TextIOMessageWriter):
                      write mode, not binary write mode.
         :param channel: a default channel to use when the message does not
                         have a channel set
+        :raises ValueError: if ``append=True`` is passed, because appending to
+                            an existing file is not supported
         """
+        if kwargs.get("append", False):
+            raise ValueError(
+                f"{self.__class__.__name__} is currently not equipped to "
+                f"append messages to an existing file."
+            )
         super().__init__(file, mode="w")
         self.channel = channel
 
