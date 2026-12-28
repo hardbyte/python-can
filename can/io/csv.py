@@ -45,7 +45,7 @@ class CSVReader(TextIOMessageReader):
         try:
             next(self.file)
         except StopIteration:
-            # don't crash on a file with only a header
+            self.stop()
             return
 
         for line in self.file:
