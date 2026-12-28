@@ -1,0 +1,1 @@
+Fixed the serial interface sending CAN FD frames and frames with a DLC above 8, which either sent an FD frame as Classical CAN or wrote a frame that ``recv()`` rejected with ``ValueError``. They are now rejected with ``CanOperationError``.

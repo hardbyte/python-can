@@ -123,7 +123,17 @@ class SerialBus(BusABC):
             This parameter will be ignored. The timeout value of the channel is
             used instead.
 
+        :raises ~can.exceptions.CanOperationError:
+            If *msg* is a CAN FD frame or has a DLC greater than 8.
+
         """
+        if msg.is_fd:
+            raise CanOperationError("CAN FD is not supported by the serial interface")
+        if msg.dlc > 8:
+            raise CanOperationError(
+                "serial interface only supports frames with a DLC of at most 8"
+            )
+
         # Pack timestamp
         try:
             timestamp = struct.pack("<I", int(msg.timestamp * 1000))

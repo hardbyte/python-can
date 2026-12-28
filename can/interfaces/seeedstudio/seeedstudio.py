@@ -260,10 +260,19 @@ class SeeedBus(BusABC):
             used instead.
 
         :raises can.CanOperationError:
-            If the bus was opened in listen-only mode without loopback.
+            If the bus was opened in listen-only mode without loopback, or if
+            *msg* is a CAN FD frame or has a DLC greater than 8.
         """
         if self._send_blocked:
             raise can.CanOperationError("Cannot send in listen-only mode")
+        if msg.is_fd:
+            raise can.CanOperationError(
+                "CAN FD is not supported by the Seeed Studio interface"
+            )
+        if msg.dlc > 8:
+            raise can.CanOperationError(
+                "Seeed Studio interface only supports frames with a DLC of at most 8"
+            )
 
         byte_msg = bytearray()
         byte_msg.append(0xAA)
