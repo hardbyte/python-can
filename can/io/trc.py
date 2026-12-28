@@ -248,7 +248,7 @@ class TRCReader(TextIOMessageReader):
         try:
             cols = tuple(line.split(maxsplit=self._num_columns))
             return self._parse_cols(cols)
-        except IndexError:
+        except (IndexError, KeyError, ValueError):
             logger.warning("TRCReader: Failed to parse message '%s'", line)
             return None
 
