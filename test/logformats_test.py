@@ -12,6 +12,7 @@ comments.
 TODO: correctly set preserves_channel and adds_default_channel
 """
 
+import codecs
 import locale
 import logging
 import os
@@ -134,6 +135,21 @@ class ReaderWriterExtensionTest(unittest.TestCase):
             self.assertEqual(actual.data, msg.data)
             with self.assertRaisesRegex(ValueError, r'"\.db\.gz"'):
                 can.LogReader(Path(directory) / "2026.12.10.capture.db.gz")
+
+    @parameterized.expand([(".asc",), (".csv",), (".log",), (".trc",), (".txt",)])
+    def test_text_formats_use_encoding(self, suffix):
+        msg = can.Message(timestamp=1_700_000_000.5, arbitration_id=0x123, data=b"\x01")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"capture{suffix}"
+            with can.Logger(path, encoding="utf-16") as writer:
+                writer.on_message_received(msg)
+            self.assertTrue(path.read_bytes().startswith(codecs.BOM_UTF16))
+            if suffix == ".txt":
+                return
+            with can.LogReader(path, encoding="utf-16") as reader:
+                (actual,) = list(reader)
+            self.assertEqual(actual.arbitration_id, msg.arbitration_id)
+            self.assertEqual(actual.data, msg.data)
 
     def test_logreader_gzip_forwards_kwargs(self):
         msg = can.Message(timestamp=1_700_000_000.5, arbitration_id=0x123, data=b"\x01")

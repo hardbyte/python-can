@@ -46,7 +46,7 @@ class CanutilsLogReader(TextIOMessageReader):
                      If this is a file-like object, is has to opened in text
                      read mode, not binary read mode.
         """
-        super().__init__(file, mode="r")
+        super().__init__(file, mode="r", **kwargs)
 
     def __iter__(self) -> Generator[Message, None, None]:
         for line in self.file:
@@ -150,7 +150,7 @@ class CanutilsLogWriter(TextIOMessageWriter):
         :param bool append: if set to `True` messages are appended to
                             the file, else the file is truncated
         """
-        super().__init__(file, mode="a" if append else "w")
+        super().__init__(file, mode="a" if append else "w", **kwargs)
 
         self.channel = channel
         self.last_timestamp: float | None = None

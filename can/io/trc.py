@@ -59,7 +59,7 @@ class TRCReader(TextIOMessageReader):
                      If this is a file-like object, is has to opened in text
                      read mode, not binary read mode.
         """
-        super().__init__(file, mode="r")
+        super().__init__(file, mode="r", **kwargs)
         self.file_version = TRCFileVersion.UNKNOWN
         self._start_time: float = 0
         self.columns: dict[str, int] = {}
@@ -305,7 +305,7 @@ class TRCWriter(TextIOMessageWriter):
         :param channel: a default channel to use when the message does not
                         have a channel set
         """
-        super().__init__(file, mode="w")
+        super().__init__(file, mode="w", **kwargs)
         self.channel = channel
 
         if hasattr(self.file, "reconfigure"):

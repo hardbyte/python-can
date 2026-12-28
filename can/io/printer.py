@@ -43,7 +43,7 @@ class Printer(TextIOMessageWriter):
         if file is None:
             file = sys.stdout
         self.write_to_file = file is not sys.stdout
-        super().__init__(file, mode="a" if append else "w")
+        super().__init__(file, mode="a" if append else "w", **kwargs)
 
     def on_message_received(self, msg: Message) -> None:
         self.file.write(str(msg) + "\n")
