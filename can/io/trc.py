@@ -368,7 +368,7 @@ class TRCWriter(TextIOMessageWriter):
 
     def _format_message_by_format(self, msg: Message, channel: int) -> str:
         if msg.is_extended_id:
-            arb_id = f"{msg.arbitration_id:07X}"
+            arb_id = f"{msg.arbitration_id:08X}"
         else:
             arb_id = f"{msg.arbitration_id:04X}"
 

@@ -2376,6 +2376,16 @@ class TestTrcFileFormatBase(ReaderWriterTest):
             adds_default_channel=0,
         )
 
+    def test_identifier_width(self):
+        with self.writer_constructor(self.test_file_name) as writer:
+            for extended in (False, True):
+                writer(can.Message(arbitration_id=0x123, is_extended_id=extended))
+
+        with open(self.test_file_name, encoding="utf-8") as file:
+            rows = [line.split() for line in file if not line.startswith(";")]
+        self.assertIn("0123", rows[0])
+        self.assertIn("00000123", rows[1])
+
     def _read_log_file(self, filename, **kwargs):
         logfile = os.path.join(os.path.dirname(__file__), "data", filename)
         with can.TRCReader(logfile, **kwargs) as reader:
