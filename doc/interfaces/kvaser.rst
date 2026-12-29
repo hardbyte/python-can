@@ -14,6 +14,11 @@ Bus
     :exclude-members: get_stats
 
 
+``can.detect_available_configs(interfaces="kvaser")`` reports whether each
+channel supports ISO CAN FD (``fd=True``) in ``supports_fd``. If CANlib cannot
+determine support, the channel is still listed without this key.
+
+
 Internals
 ---------
 

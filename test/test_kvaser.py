@@ -13,6 +13,35 @@ import can
 from can.interfaces.kvaser import canlib, constants
 
 
+def test_detect_fd_support_per_channel(monkeypatch):
+    def get_count(count):
+        count._obj.value = 4
+
+    def get_data(channel, item, buffer, size):
+        if item == 38:  # canCHANNELDATA_CHANNEL_CAP_MASK
+            if channel == 1:
+                raise canlib.CANLIBInitializationError(
+                    get_data, constants.canERR_NOT_SUPPORTED, ()
+                )
+            assert size == 4
+            buffer._obj.value = 0 if channel == 2 else 0x00080000
+        elif item == constants.canCHANNELDATA_CHANNEL_CAP:
+            assert size == 4
+            # Only channel 3 supports ISO CAN FD. Channel 0 is non-ISO only.
+            buffer._obj.value = 0x00080000 if channel == 3 else 0x00100000
+
+    monkeypatch.setattr(canlib, "canGetNumberOfChannels", get_count, raising=False)
+    monkeypatch.setattr(canlib, "canGetChannelData", get_data, raising=False)
+    monkeypatch.setattr(canlib, "canGetErrorText", Mock(), raising=False)
+
+    configs = can.detect_available_configs(interfaces="kvaser")
+    assert [config["channel"] for config in configs] == [0, 1, 2, 3]
+    assert configs[0]["supports_fd"] is False
+    assert "supports_fd" not in configs[1]
+    assert "supports_fd" not in configs[2]
+    assert configs[3]["supports_fd"] is True
+
+
 class KvaserTest(unittest.TestCase):
     def setUp(self):
         canlib.canGetNumberOfChannels = KvaserTest.canGetNumberOfChannels

@@ -841,11 +841,29 @@ class KvaserBus(BusABC):
 
             for channel in range(int(num_channels.value)):
                 info = get_channel_info(channel)
+                try:
+                    mask = _get_channel_uint32(
+                        channel, canstat.canCHANNELDATA_CHANNEL_CAP_MASK
+                    )
+                    if mask & canstat.canCHANNEL_CAP_CAN_FD:
+                        caps = _get_channel_uint32(
+                            channel, canstat.canCHANNELDATA_CHANNEL_CAP
+                        )
+                        info["supports_fd"] = bool(caps & canstat.canCHANNEL_CAP_CAN_FD)
+                except CANLIBError:
+                    # Older drivers may not report channel capabilities.
+                    pass
 
                 config_list.append({"interface": "kvaser", "channel": channel, **info})
         except (CANLIBError, NameError):
             pass
         return config_list
+
+
+def _get_channel_uint32(channel: int, item: int) -> int:
+    value = ctypes.c_uint32()
+    canGetChannelData(channel, item, ctypes.byref(value), ctypes.sizeof(value))
+    return value.value
 
 
 def get_channel_info(channel):

@@ -1,0 +1,1 @@
+Kvaser channel discovery now reports ``supports_fd`` when CANlib can determine whether a channel supports ISO CAN FD.
