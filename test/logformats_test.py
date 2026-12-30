@@ -2439,6 +2439,7 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
         [
             ("V1_0", "test_CanMessage_V1_0_BUS1.trc", False),
             ("V1_1", "test_CanMessage_V1_1.trc", True),
+            ("V1_2", "test_CanMessage_V1_2.trc", True),
             ("V1_3", "test_CanMessage_V1_3.trc", True),
             ("V2_0", "test_CanMessage_V2_0_BUS1.trc", True),
             ("V2_1", "test_CanMessage_V2_1.trc", True),
@@ -2513,6 +2514,61 @@ class TestTrcFileFormatGen(TestTrcFileFormatBase):
                 [msg.channel for msg in actual],
                 [msg.channel for msg in expected_messages],
             )
+
+    def test_v1_2_format_description_example(self):
+        # the example of the PEAK CAN TRC file format description, version 1.2
+        trace = StringIO(
+            ";$FILEVERSION=1.2\n"
+            ";$STARTTIME=39878.6772258947;\n"
+            "     1)      1059.900  1  Rx         0300  7  00 00 00 00 04 00 00\n"
+            "     2)      1283.231  2  Rx         0300  7  00 00 00 00 04 00 00\n"
+            "     3)      1298.945  1  Tx         0400  2  00 00\n"
+            "     5)      1346.834  1  Warng  FFFFFFFF  4  00 00 00 04  BUSLIGHT\n"
+            "     6)      1349.222  1  Error      0008  4  00 19 08 08\n"
+            "     7)      1352.743  1  Rx     1FFFFFFF  3  RTR\n"
+        )
+        with can.TRCReader(trace) as reader:
+            messages = list(reader)
+
+        start_time = reader.start_time.timestamp()
+        self.assertAlmostEqual(start_time, 1236356112.317, places=3)
+        expected = [
+            can.Message(
+                timestamp=start_time + 1.0599,
+                arbitration_id=0x300,
+                is_extended_id=False,
+                channel=0,
+                dlc=7,
+                data=[0, 0, 0, 0, 4, 0, 0],
+            ),
+            can.Message(
+                timestamp=start_time + 1.283231,
+                arbitration_id=0x300,
+                is_extended_id=False,
+                channel=1,
+                dlc=7,
+                data=[0, 0, 0, 0, 4, 0, 0],
+            ),
+            can.Message(
+                timestamp=start_time + 1.298945,
+                arbitration_id=0x400,
+                is_extended_id=False,
+                is_rx=False,
+                channel=0,
+                dlc=2,
+                data=[0, 0],
+            ),
+            can.Message(
+                timestamp=start_time + 1.352743,
+                arbitration_id=0x1FFFFFFF,
+                is_extended_id=True,
+                is_remote_frame=True,
+                channel=0,
+                dlc=3,
+            ),
+        ]
+        self.assertMessagesEqual(messages, expected)
+        self.assertEqual([msg.channel for msg in messages], [0, 1, 0, 0])
 
     @parameterized.expand(
         [

@@ -86,6 +86,8 @@ class TRCReader(TextIOMessageReader):
                     file_version = line.split("=")[1]
                     if file_version == "1.1":
                         self.file_version = TRCFileVersion.V1_1
+                    elif file_version == "1.2":
+                        self.file_version = TRCFileVersion.V1_2
                     elif file_version == "1.3":
                         self.file_version = TRCFileVersion.V1_3
                     elif file_version == "2.0":
@@ -99,9 +101,11 @@ class TRCReader(TextIOMessageReader):
             elif line.startswith(";$STARTTIME"):
                 logger.debug("TRCReader: Found start time '%s'", line)
                 try:
+                    # the version 1.2 example of the format description ends
+                    # the start time with a semicolon
+                    days = float(line.split("=")[1].rstrip(";"))
                     self._start_time = (
-                        datetime(1899, 12, 30, tzinfo=UTC)
-                        + timedelta(days=float(line.split("=")[1]))
+                        datetime(1899, 12, 30, tzinfo=UTC) + timedelta(days=days)
                     ).timestamp()
                 except IndexError:
                     logger.debug("TRCReader: Failed to parse start time")
@@ -133,6 +137,8 @@ class TRCReader(TextIOMessageReader):
             self._parse_cols = self._parse_msg_v1_0
         elif self.file_version == TRCFileVersion.V1_1:
             self._parse_cols = self._parse_cols_v1_1
+        elif self.file_version == TRCFileVersion.V1_2:
+            self._parse_cols = self._parse_cols_v1_2
         elif self.file_version == TRCFileVersion.V1_3:
             self._parse_cols = self._parse_cols_v1_3
         elif self.file_version in [TRCFileVersion.V2_0, TRCFileVersion.V2_1]:
@@ -174,6 +180,22 @@ class TRCReader(TextIOMessageReader):
         else:
             msg.data = bytearray([int(cols[i + 5], 16) for i in range(msg.dlc)])
         msg.is_rx = cols[2] == "Rx"
+        return msg
+
+    def _parse_msg_v1_2(self, cols: tuple[str, ...]) -> Message | None:
+        arbit_id = cols[4]
+
+        msg = Message()
+        msg.timestamp = float(cols[1]) / 1000 + self._start_time
+        msg.arbitration_id = int(arbit_id, 16)
+        msg.is_extended_id = len(arbit_id) > 4
+        msg.channel = _bus_to_channel(cols[2])
+        msg.dlc = int(cols[5])
+        if len(cols) > 6 and cols[6] == "RTR":
+            msg.is_remote_frame = True
+        else:
+            msg.data = bytearray([int(cols[i + 6], 16) for i in range(msg.dlc)])
+        msg.is_rx = cols[3] == "Rx"
         return msg
 
     def _parse_msg_v1_3(self, cols: tuple[str, ...]) -> Message | None:
@@ -223,6 +245,14 @@ class TRCReader(TextIOMessageReader):
         dtype = cols[2]
         if dtype in ("Tx", "Rx"):
             return self._parse_msg_v1_1(cols)
+        else:
+            logger.info("TRCReader: Unsupported type '%s'", dtype)
+            return None
+
+    def _parse_cols_v1_2(self, cols: tuple[str, ...]) -> Message | None:
+        dtype = cols[3]
+        if dtype in ("Tx", "Rx"):
+            return self._parse_msg_v1_2(cols)
         else:
             logger.info("TRCReader: Unsupported type '%s'", dtype)
             return None
