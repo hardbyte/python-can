@@ -1,0 +1,1 @@
+Fixed ``SocketcanBus.send()`` timeout semantics to match ``BusABC.send()``: ``timeout=None`` now waits indefinitely instead of behaving like a zero timeout, negative timeouts are rejected, and ``EPOLLERR``/``EPOLLHUP`` events surface the underlying socket error instead of being reported as a full transmit buffer.

@@ -567,10 +567,10 @@ class SocketCANTest(unittest.TestCase):
         msg = can.Message(arbitration_id=0x123, data=[1, 2, 3])
         enobufs = OSError(errno.ENOBUFS, os.strerror(errno.ENOBUFS))
 
-        # without a timeout the error is raised right away
+        # with a zero timeout the error is raised right away
         bus = self._bus_with_mock_socket(enobufs)
         with self.assertRaises(can.CanOperationError) as ctx:
-            bus.send(msg)
+            bus.send(msg, timeout=0)
         self.assertEqual(ctx.exception.error_code, errno.ENOBUFS)
         self.assertEqual(bus.socket.send.call_count, 1)
 
@@ -593,6 +593,72 @@ class SocketCANTest(unittest.TestCase):
         self.assertEqual(bus.socket.send.call_count, 1)
 
     @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
+    @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
+    def test_send_without_timeout_waits_until_writable(self):
+        # send(timeout=None) waits indefinitely, as documented by BusABC.
+        msg = can.Message(arbitration_id=0x123, data=[1, 2, 3])
+        bus = self._bus_with_mock_socket([16])
+        bus._tx_epoll.poll.side_effect = [[], [(3, select.EPOLLOUT)]]
+
+        bus.send(msg, timeout=None)
+
+        self.assertEqual(bus.socket.send.call_count, 1)
+        self.assertEqual(
+            [call.args[0] for call in bus._tx_epoll.poll.call_args_list],
+            [-1, -1],
+        )
+
+    @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
+    def test_send_without_timeout_retries_enobufs(self):
+        msg = can.Message(arbitration_id=0x123, data=[1, 2, 3])
+        enobufs = OSError(errno.ENOBUFS, os.strerror(errno.ENOBUFS))
+        bus = self._bus_with_mock_socket([enobufs, 16])
+
+        with patch("can.interfaces.socketcan.socketcan.time.sleep") as sleep:
+            bus.send(msg, timeout=None)
+
+        self.assertEqual(bus.socket.send.call_count, 2)
+        sleep.assert_called_once()
+
+    @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
+    def test_send_surfaces_epoll_error_events(self):
+        # EPOLLERR/EPOLLHUP must not be masked as a full buffer.
+        msg = can.Message(arbitration_id=0x123, data=[1, 2, 3])
+        for event in (select.EPOLLERR, select.EPOLLHUP):
+            with self.subTest(event=event):
+                error = OSError(errno.ENETDOWN, os.strerror(errno.ENETDOWN))
+                bus = self._bus_with_mock_socket(error)
+                bus._tx_epoll.poll.return_value = [(3, event)]
+
+                with self.assertRaises(can.CanOperationError) as ctx:
+                    bus.send(msg, timeout=1)
+
+                self.assertEqual(ctx.exception.error_code, errno.ENETDOWN)
+                self.assertEqual(bus.socket.send.call_count, 1)
+
+    @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
+    def test_send_rejects_negative_timeout(self):
+        msg = can.Message(arbitration_id=0x123, data=[1, 2, 3])
+        bus = self._bus_with_mock_socket([16])
+
+        with self.assertRaises(ValueError):
+            bus.send(msg, timeout=-1)
+
+        bus._tx_epoll.poll.assert_not_called()
+        bus.socket.send.assert_not_called()
+
+    @unittest.skipUnless(IS_LINUX, "epoll is only available on Linux")
+    def test_send_zero_timeout_raises_when_not_writable(self):
+        msg = can.Message(arbitration_id=0x123, data=[1, 2, 3])
+        bus = self._bus_with_mock_socket([16])
+        bus._tx_epoll.poll.return_value = []
+
+        with self.assertRaises(can.CanOperationError):
+            bus.send(msg, timeout=0)
+
+        bus._tx_epoll.poll.assert_called_once_with(0.0)
+        bus.socket.send.assert_not_called()
+
     def test_recv_raises_pending_socket_error(self):
         """
         Test Scope:
