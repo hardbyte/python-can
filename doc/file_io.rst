@@ -60,7 +60,16 @@ remote          INTEGER         ``1`` if the message is a remote frame, else ``0
 error           INTEGER         ``1`` if the message is an error frame, else ``0``
 dlc             INTEGER         The data length code (DLC)
 data            BLOB            The content of the message
+fd              INTEGER         ``1`` if the message is a CAN FD frame, else ``0``
+bitrate_switch  INTEGER         ``1`` if the CAN FD bit rate switch is set, else ``0``
+error_state     INTEGER         ``1`` if the CAN FD error state indicator is set, else ``0``
+rx              INTEGER         ``1`` if the message was received, ``0`` if it was sent
+channel         any             The channel of the message, a number or a name
 ==============  ==============  ==============
+
+The last five columns are missing in tables that were created by python-can 4.7 and
+older. The writer adds them to such a table when it appends messages. In rows without
+these values, only messages with more than 8 data bytes are read as CAN FD frames.
 
 
 ASC (.asc Logging format)

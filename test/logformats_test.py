@@ -15,6 +15,7 @@ TODO: correctly set preserves_channel and adds_default_channel
 import locale
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -2265,10 +2266,10 @@ class TestSqliteDatabaseFormat(ReaderWriterTest):
         super()._setup_instance_helper(
             can.SqliteWriter,
             can.SqliteReader,
-            check_fd=False,
+            check_fd=True,
             test_append=True,
             check_comments=False,
-            preserves_channel=False,
+            preserves_channel=True,
             adds_default_channel=None,
             assert_file_closed=False,
         )
@@ -2313,6 +2314,52 @@ class TestSqliteDatabaseFormat(ReaderWriterTest):
 
         with self.reader_constructor(self.test_file_name) as reader:
             self.assertEqual([msg.arbitration_id for msg in reader], list(range(count)))
+
+    def _create_table_of_older_version(self):
+        conn = sqlite3.connect(self.test_file_name)
+        with conn:
+            conn.execute(
+                "CREATE TABLE messages (ts REAL, arbitration_id INTEGER, "
+                "extended INTEGER, remote INTEGER, error INTEGER, dlc INTEGER, "
+                "data BLOB)"
+            )
+            conn.executemany(
+                "INSERT INTO messages VALUES (?, ?, 0, 0, 0, ?, ?)",
+                [(1.0, 0x123, 2, b"\x01\x02"), (2.0, 0x124, 12, bytes(12))],
+            )
+        conn.close()
+
+    def test_read_table_of_older_version(self):
+        self._create_table_of_older_version()
+        with self.reader_constructor(self.test_file_name) as reader:
+            classic, fd = list(reader)
+
+        self.assertEqual(classic.data, b"\x01\x02")
+        self.assertFalse(classic.is_fd)
+        self.assertTrue(classic.is_rx)
+        self.assertIsNone(classic.channel)
+        self.assertEqual(fd.data, bytes(12))
+        self.assertTrue(fd.is_fd)
+
+    def test_append_to_table_of_older_version(self):
+        self._create_table_of_older_version()
+        message = can.Message(
+            timestamp=3.0,
+            arbitration_id=0x125,
+            is_fd=True,
+            bitrate_switch=True,
+            is_rx=False,
+            channel="can1",
+            data=bytes(range(16)),
+        )
+        with self.writer_constructor(self.test_file_name) as writer:
+            writer.on_message_received(message)
+
+        with self.reader_constructor(self.test_file_name) as reader:
+            messages = list(reader)
+
+        self.assertEqual([m.arbitration_id for m in messages], [0x123, 0x124, 0x125])
+        self.assertTrue(messages[2].equals(message))
 
 
 class TestPrinter(unittest.TestCase):
