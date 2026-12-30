@@ -3,6 +3,7 @@ This module contains the implementation of `can.Listener` and some readers.
 """
 
 import asyncio
+import threading
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
@@ -130,6 +131,10 @@ class BufferedReader(Listener):  # pylint: disable=abstract-method
         self.is_stopped = True
 
 
+class _ReaderStoppedError(RuntimeError):
+    """Raised by :meth:`AsyncBufferedReader.get_message` after ``stop()``."""
+
+
 class AsyncBufferedReader(
     Listener, AsyncIterator[Message]
 ):  # pylint: disable=abstract-method
@@ -141,11 +146,19 @@ class AsyncBufferedReader(
 
         async for msg in reader:
             print(msg)
+
+    The iteration ends once :meth:`stop` has been called and the messages
+    buffered before that have been delivered.
+
+    :attr is_stopped: ``True`` if the reader has been stopped
     """
 
     def __init__(self, **kwargs: Any) -> None:
         self._is_stopped: bool = False
-        self.buffer: asyncio.Queue[Message | Exception]
+        self._stop_lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        # a ``None`` entry marks the end of the stream after ``stop()``
+        self.buffer: asyncio.Queue[Message | Exception | None]
 
         if "loop" in kwargs:
             warnings.warn(
@@ -156,21 +169,30 @@ class AsyncBufferedReader(
             )
         self.buffer = asyncio.Queue()
 
+    @property
+    def is_stopped(self) -> bool:
+        """``True`` if the reader has been stopped."""
+        return self._is_stopped
+
     def on_message_received(self, msg: Message) -> None:
         """Append a message to the buffer.
 
         Must only be called inside an event loop!
         """
-        if not self._is_stopped:
-            self.buffer.put_nowait(msg)
+        self._loop = asyncio.get_running_loop()
+        with self._stop_lock:
+            if not self._is_stopped:
+                self.buffer.put_nowait(msg)
 
     def on_error(self, exc: Exception) -> None:
         """Queue a receive error to be raised after earlier buffered messages.
 
         Must only be called inside an event loop!
         """
-        if not self._is_stopped:
-            self.buffer.put_nowait(exc)
+        self._loop = asyncio.get_running_loop()
+        with self._stop_lock:
+            if not self._is_stopped:
+                self.buffer.put_nowait(exc)
 
     async def get_message(self) -> Message:
         """
@@ -178,10 +200,23 @@ class AsyncBufferedReader(
 
             msg = await reader.get_message()
 
+        Messages and errors buffered before :meth:`stop` was called are
+        still delivered first.
+
         :return: The CAN message.
         :raises Exception: An error reported by the notifier, in receive order.
+        :raises RuntimeError: If the reader has been stopped and the buffer
+            has been drained.
         """
+        self._loop = asyncio.get_running_loop()
+        if self._is_stopped and self.buffer.empty():
+            raise _ReaderStoppedError("reader has already been stopped")
         result = await self.buffer.get()
+        if result is None:
+            # keep the end marker queued so that every later call, and every
+            # other waiter, also fails instead of waiting forever
+            self.buffer.put_nowait(None)
+            raise _ReaderStoppedError("reader has already been stopped")
         if isinstance(result, Exception):
             raise result
         return result
@@ -190,7 +225,39 @@ class AsyncBufferedReader(
         return self
 
     async def __anext__(self) -> Message:
-        return await self.get_message()
+        try:
+            return await self.get_message()
+        except _ReaderStoppedError:
+            raise StopAsyncIteration from None
 
     def stop(self) -> None:
-        self._is_stopped = True
+        """Prohibits any more additions to this reader.
+
+        A pending or later :meth:`get_message` call raises
+        :exc:`RuntimeError` once the buffered messages and errors have been
+        delivered, instead of waiting forever for a message that can no
+        longer arrive.
+        """
+        with self._stop_lock:
+            if self._is_stopped:
+                return
+            self._is_stopped = True
+        loop = self._loop
+        try:
+            if loop is not None and loop.is_running():
+                try:
+                    running_loop: asyncio.AbstractEventLoop | None = (
+                        asyncio.get_running_loop()
+                    )
+                except RuntimeError:
+                    running_loop = None
+                if running_loop is not loop:
+                    # wake a waiter in the reader's loop from another thread
+                    loop.call_soon_threadsafe(self.buffer.put_nowait, None)
+                    return
+            self.buffer.put_nowait(None)
+        except RuntimeError:
+            # The reader's loop was closed while stopping, so no waiter can
+            # be woken through it; get_message() still fails fast because
+            # the reader is marked as stopped.
+            pass
