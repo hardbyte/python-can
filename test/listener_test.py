@@ -201,7 +201,54 @@ class AsyncBufferedReaderTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(can.CanOperationError) as caught:
             await reader.get_message()
         self.assertIs(caught.exception, failure)
-        self.assertTrue(reader.buffer.empty())
+        with self.assertRaises(RuntimeError):
+            await reader.get_message()
+
+    async def test_stop_wakes_pending_get_message(self):
+        reader = can.AsyncBufferedReader()
+        task = asyncio.create_task(reader.get_message())
+        await asyncio.sleep(0)
+        reader.stop()
+        with self.assertRaises(RuntimeError):
+            await asyncio.wait_for(task, timeout=1)
+        self.assertTrue(reader.is_stopped)
+        # later calls fail immediately as well, and stop() is idempotent
+        reader.stop()
+        with self.assertRaises(RuntimeError):
+            await asyncio.wait_for(reader.get_message(), timeout=1)
+
+    async def test_stop_wakes_all_waiters_and_works_before_first_use(self):
+        reader = can.AsyncBufferedReader()
+        reader.stop()
+        with self.assertRaises(RuntimeError):
+            await asyncio.wait_for(reader.get_message(), timeout=1)
+
+        reader = can.AsyncBufferedReader()
+        waiters = [asyncio.create_task(reader.get_message()) for _ in range(3)]
+        await asyncio.sleep(0)
+        reader.stop()
+        for waiter in waiters:
+            with self.assertRaises(RuntimeError):
+                await asyncio.wait_for(waiter, timeout=1)
+
+    async def test_queued_runtime_error_is_not_swallowed_by_iteration(self):
+        reader = can.AsyncBufferedReader()
+        reader.on_error(RuntimeError("receive failed"))
+        reader.stop()
+        with self.assertRaisesRegex(RuntimeError, "receive failed"):
+            async for _msg in reader:
+                pass
+
+    async def test_async_iteration_ends_after_stop_and_drains_buffer(self):
+        reader = can.AsyncBufferedReader()
+        first = can.Message(arbitration_id=1)
+        second = can.Message(arbitration_id=2)
+        reader.on_message_received(first)
+        reader.on_message_received(second)
+        reader.stop()
+        reader.on_message_received(can.Message(arbitration_id=3))
+        received = [msg async for msg in reader]
+        self.assertEqual(received, [first, second])
 
 
 def test_deprecated_loop_arg(recwarn):
