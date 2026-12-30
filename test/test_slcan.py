@@ -521,6 +521,26 @@ class slcanTestCase(unittest.TestCase):
         self.assertEqual(msg.dlc, 2)
         self.assertSequenceEqual(msg.data, [0xAA, 0xBB])
 
+    def test_flush_discards_frames_queued_during_query(self):
+        for query, reply, expected in (
+            (self.bus.get_version, b"V1013\r", (10, 13)),
+            (self.bus.get_serial_number, b"NA123\r", "A123"),
+        ):
+            with self.subTest(query=query.__name__):
+                # Two frames precede the reply and a third follows it in the same read.
+                self.serial.set_input_buffer(b"t1110\rt2220\r" + reply + b"t3330\r")
+                with unittest.mock.patch.object(self.serial, "write", return_value=2):
+                    self.assertEqual(query(1), expected)
+
+                # Without a flush, recv() still returns the oldest queued frame.
+                self.assertEqual(self.bus.recv(1).arbitration_id, 0x111)
+                self.serial.set_input_buffer(b"t4440\r")
+                self.bus.flush()
+                self.assertEqual(self.serial.in_waiting, 0)
+
+                self.serial.set_input_buffer(b"t5550\r")
+                self.assertEqual(self.bus.recv(1).arbitration_id, 0x555)
+
     def test_version(self):
         hw_ver, sw_ver = self.bus.get_version(0)
         self.assertEqual(b"V\r", self.serial.get_output_buffer())
