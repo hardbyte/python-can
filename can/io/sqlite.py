@@ -19,7 +19,20 @@ from .generic import MessageReader, MessageWriter
 
 log = logging.getLogger("can.io.sqlite")
 
-_MessageTuple: TypeAlias = "tuple[float, int, bool, bool, bool, int, memoryview[int]]"
+_MessageTuple: TypeAlias = (
+    "tuple[float, int, bool, bool, bool, int, memoryview[int], "
+    "bool, bool, bool, bool, int | str | None]"
+)
+
+# Columns that follow the original seven. They are missing in tables that
+# were created before python-can stored these fields.
+_ADDED_COLUMNS = (
+    "fd INTEGER",
+    "bitrate_switch INTEGER",
+    "error_state INTEGER",
+    "rx INTEGER",
+    "channel",  # no type, so that numbers and names are kept as they are
+)
 
 
 class SqliteReader(MessageReader):
@@ -60,8 +73,14 @@ class SqliteReader(MessageReader):
             yield SqliteReader._assemble_message(frame_data)
 
     @staticmethod
-    def _assemble_message(frame_data: _MessageTuple) -> Message:
-        timestamp, can_id, is_extended, is_remote, is_error, dlc, data = frame_data
+    def _assemble_message(frame_data: tuple[Any, ...]) -> Message:
+        timestamp, can_id, is_extended, is_remote, is_error, dlc, data = frame_data[:7]
+        # rows written before these columns existed have no values for them
+        added = (*frame_data[7:], *(None for _ in _ADDED_COLUMNS))
+        is_fd, bitrate_switch, error_state_indicator, is_rx, channel = added[:5]
+        if is_fd is None:
+            # only a CAN FD frame can hold more than 8 bytes
+            is_fd = data is not None and len(data) > 8
         return Message(
             timestamp=timestamp,
             is_remote_frame=bool(is_remote),
@@ -70,6 +89,11 @@ class SqliteReader(MessageReader):
             arbitration_id=can_id,
             dlc=dlc,
             data=data,
+            is_fd=bool(is_fd),
+            bitrate_switch=bool(bitrate_switch),
+            error_state_indicator=bool(error_state_indicator),
+            is_rx=is_rx is None or bool(is_rx),
+            channel=channel,
         )
 
     def __len__(self) -> int:
@@ -162,9 +186,8 @@ class SqliteWriter(MessageWriter, BufferedReader):
         self._writer_thread.start()
         self.num_frames = 0
         self.last_write = time.time()
-        self._insert_template = (
-            f"INSERT INTO {self.table_name} VALUES (?, ?, ?, ?, ?, ?, ?)"
-        )
+        placeholders = ", ".join("?" * (7 + len(_ADDED_COLUMNS)))
+        self._insert_template = f"INSERT INTO {self.table_name} VALUES ({placeholders})"
 
     @staticmethod
     def _create_db(file: StringPathLike, table_name: str) -> sqlite3.Connection:
@@ -186,11 +209,39 @@ class SqliteWriter(MessageWriter, BufferedReader):
               remote INTEGER,
               error INTEGER,
               dlc INTEGER,
-              data BLOB
+              data BLOB,
+              {", ".join(_ADDED_COLUMNS)}
             )""")
         conn.commit()
 
+        # extend a table that was created by an older version
+        if SqliteWriter._missing_columns(conn, table_name):
+            # look again once no other writer can change the table
+            conn.execute("BEGIN IMMEDIATE")
+            with conn:
+                for column in SqliteWriter._missing_columns(conn, table_name):
+                    conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column}")
+
         return conn
+
+    @staticmethod
+    def _channel_value(channel: Any) -> int | str | None:
+        """Return the channel, as text if SQLite can't store its type."""
+        if channel is None or isinstance(channel, str):
+            return channel
+        # SQLite integers have 64 bits
+        if isinstance(channel, int) and channel.bit_length() < 64:
+            return channel
+        return str(channel)
+
+    @staticmethod
+    def _missing_columns(conn: sqlite3.Connection, table_name: str) -> list[str]:
+        """Return the definitions of the columns that the table still lacks."""
+        cursor = conn.execute(f"SELECT * FROM {table_name} LIMIT 0")
+        existing = {column[0] for column in cursor.description}
+        return [
+            column for column in _ADDED_COLUMNS if column.split()[0] not in existing
+        ]
 
     def _db_writer_thread(self) -> None:
         conn = SqliteWriter._create_db(self._db_filename, self.table_name)
@@ -212,6 +263,11 @@ class SqliteWriter(MessageWriter, BufferedReader):
                             msg.is_error_frame,
                             msg.dlc,
                             memoryview(msg.data),
+                            msg.is_fd,
+                            msg.bitrate_switch,
+                            msg.error_state_indicator,
+                            msg.is_rx,
+                            SqliteWriter._channel_value(msg.channel),
                         )
                     )
 
