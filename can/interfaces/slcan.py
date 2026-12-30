@@ -7,7 +7,7 @@ import logging
 import string as string_module
 import time
 import warnings
-from queue import SimpleQueue
+from queue import Empty, SimpleQueue
 from typing import Any, cast
 
 from can import BitTiming, BitTimingFd, BusABC, CanProtocol, Message, typechecking
@@ -314,6 +314,8 @@ class slcanBus(BusABC):
         return None
 
     def flush(self) -> None:
+        """Discard pending input, including frames saved during adapter queries."""
+        self._queue = SimpleQueue()
         self._buffer.clear()
         with error_check("Could not flush"):
             self.serialPortOrig.reset_input_buffer()
@@ -335,9 +337,9 @@ class slcanBus(BusABC):
         isFd = False
         fdBrs = False
 
-        if self._queue.qsize():
+        try:
             string: str | None = self._queue.get_nowait()
-        else:
+        except Empty:
             string = self._read(timeout)
 
         try:
