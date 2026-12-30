@@ -1,0 +1,1 @@
+``can.AsyncBufferedReader.get_message()`` no longer waits forever after ``stop()`` has been called: buffered messages and errors are still delivered first, then it raises ``RuntimeError`` and ``async for`` iteration over the reader ends.
