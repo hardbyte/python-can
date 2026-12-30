@@ -870,7 +870,7 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         :param msg: A message object.
         :param timeout:
             Wait up to this many seconds for the transmit queue to be ready.
-            If not given, the call may fail immediately.
+            If not given, wait indefinitely.
 
         :raises ~can.exceptions.CanError:
             if the message could not be written.
@@ -879,40 +879,57 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         logger_tx = log.getChild("tx")
         logger_tx.debug("sending: %s", msg)
 
-        started = time.time()
-        # If no timeout is given, poll for availability
-        if timeout is None:
-            timeout = 0
-        time_left = timeout
+        if timeout is not None and timeout < 0:
+            raise ValueError("Timeout must be non-negative or None")
+
+        # None means wait indefinitely, matching BusABC.send(). A timeout
+        # of zero performs a single non-blocking attempt.
+        deadline = None if timeout is None else time.monotonic() + timeout
         data = build_can_frame(msg)
 
-        while time_left >= 0:
-            # Wait for write availability
-            events = self._tx_epoll.poll(time_left)
-            ready = any(event & select.EPOLLOUT for _, event in events)
+        while data:
+            if deadline is None:
+                poll_timeout = -1
+            else:
+                poll_timeout = max(0.0, deadline - time.monotonic())
+
+            events = self._tx_epoll.poll(poll_timeout)
+            # EPOLLERR and EPOLLHUP are always reported by epoll, even if
+            # they were not requested. Attempt the send in those cases so
+            # that the underlying error is raised instead of being masked
+            # as a full transmit buffer.
+            ready = any(
+                event & (select.EPOLLOUT | select.EPOLLERR | select.EPOLLHUP)
+                for _fd, event in events
+            )
             if not ready:
-                # Timeout
-                break
-            channel = str(msg.channel) if msg.channel else None
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise can.CanOperationError("Transmit buffer full")
+                continue
+
             try:
+                channel = str(msg.channel) if msg.channel else None
                 sent = self._send_once(data, channel)
             except can.CanOperationError as error:
-                if error.error_code != errno.ENOBUFS:
+                if error.error_code not in (errno.ENOBUFS, errno.EAGAIN):
                     raise
-                # The device queue is full even though the socket reported it
-                # as writable. Wait a little and retry until the timeout expires.
-                time_left = timeout - (time.time() - started)
+                if deadline is None:
+                    time.sleep(ENOBUFS_RETRY_DELAY)
+                    continue
+                time_left = deadline - time.monotonic()
                 if time_left <= 0:
                     raise
                 time.sleep(min(ENOBUFS_RETRY_DELAY, time_left))
                 continue
-            if sent == len(data):
-                return
-            # Not all data were sent, try again with remaining data
-            data = data[sent:]
-            time_left = timeout - (time.time() - started)
 
-        raise can.CanOperationError("Transmit buffer full")
+            if sent == 0:
+                raise can.CanOperationError(
+                    "Failed to transmit: socket send returned 0 bytes"
+                )
+            data = data[sent:]
+
+            if data and deadline is not None and time.monotonic() >= deadline:
+                raise can.CanOperationError("Transmit buffer full")
 
     def _send_once(self, data: bytes, channel: str | None = None) -> int:
         try:
