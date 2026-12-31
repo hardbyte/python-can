@@ -160,6 +160,10 @@ class Notifier(AbstractContextManager["Notifier"]):
 
         self._stopped = False
         self._lock = threading.Lock()
+        # add_listener() and remove_listener() replace the set instead of changing it,
+        # so a receive thread copying it with tuple() never sees it change size. That
+        # copy is atomic under the GIL, but not on free-threaded builds.
+        self._listeners_lock = threading.Lock()
 
         self._readers: list[int | threading.Thread] = []
         self._tasks: set[asyncio.Task] = set()
@@ -366,7 +370,8 @@ class Notifier(AbstractContextManager["Notifier"]):
 
         :param listener: Listener to be added to the list to be notified
         """
-        self.listeners.add(listener)
+        with self._listeners_lock:
+            self.listeners = self.listeners | {listener}
 
     def remove_listener(self, listener: MessageRecipient) -> None:
         """Remove a listener from the notification set. This method
@@ -376,12 +381,10 @@ class Notifier(AbstractContextManager["Notifier"]):
         :param listener: Listener to be removed from the set to be notified
         :raises ValueError: if `listener` was never added to this notifier
         """
-        try:
-            self.listeners.remove(listener)
-        except KeyError:
-            raise ValueError(
-                f"{listener!r} is not a listener of this notifier"
-            ) from None
+        with self._listeners_lock:
+            if listener not in self.listeners:
+                raise ValueError(f"{listener!r} is not a listener of this notifier")
+            self.listeners = self.listeners - {listener}
 
     @property
     def stopped(self) -> bool:

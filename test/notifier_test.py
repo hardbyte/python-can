@@ -3,6 +3,7 @@
 import asyncio
 import io
 import socket
+import threading
 import time
 import unittest
 from collections import deque
@@ -124,6 +125,38 @@ class NotifierTest(unittest.TestCase):
 
                 # find_instance must return the existing instance
                 self.assertEqual(can.Notifier.find_instances(bus), (notifier,))
+
+    def test_add_and_remove_listeners_while_receiving(self):
+        # Only fails without the fix on a free-threaded build.
+        with (
+            can.Bus("test", interface="virtual") as sender,
+            can.Bus("test", interface="virtual") as receiver,
+        ):
+            reader = can.BufferedReader()
+            with can.Notifier(receiver, [reader], 0.1) as notifier:
+                done = threading.Event()
+
+                def send() -> None:
+                    while not done.is_set():
+                        sender.send(can.Message(arbitration_id=1))
+
+                thread = threading.Thread(target=send)
+                thread.start()
+                try:
+                    end = time.monotonic() + 1.0
+                    while time.monotonic() < end:
+                        listeners = [can.BufferedReader() for _ in range(20)]
+                        for listener in listeners:
+                            notifier.add_listener(listener)
+                        for listener in listeners:
+                            notifier.remove_listener(listener)
+                finally:
+                    done.set()
+                    thread.join()
+
+                self.assertIsNone(notifier.exception)
+                self.assertEqual(notifier.listeners, {reader})
+                self.assertIsNotNone(reader.get_message(1))
 
     def test_listener_errors_stay_with_their_listener(self):
         """
