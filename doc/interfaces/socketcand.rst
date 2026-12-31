@@ -74,6 +74,30 @@ Bus
 
 .. autofunction:: can.interfaces.socketcand.detect_beacon
 
+Other servers
+-------------
+
+This interface only needs the TCP protocol, so it also works with other servers that speak it,
+for example on macOS and Windows, where there is no SocketCAN:
+
+* `canimal serve <https://docs.canimal.io/products/can_to_usb/canimal_with_other_tools/>`__
+  on macOS and Windows, for the Canimal CAN-USB
+* `socketcand_translate <https://github.com/wibotic/socketcand_translate>`__, firmware that turns
+  an Olimex ESP32-EVB board into a server on the network
+
+With a server on the same computer, use ``127.0.0.1`` as the host:
+
+.. code-block:: python
+
+    import can
+
+    with can.Bus(interface="socketcand", host="127.0.0.1", port=29536, channel="can0") as bus:
+        bus.send(can.Message(arbitration_id=0x123, data=[1, 2, 3], is_extended_id=False))
+        print(bus.recv(timeout=2))
+
+Set the bit rate in the server, this interface ignores ``bitrate``. A server that sends no beacons
+is not found by :meth:`~can.detect_available_configs`.
+
 Socketcand Quickstart
 ---------------------
 
