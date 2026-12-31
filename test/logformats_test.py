@@ -1898,6 +1898,42 @@ class TestMF4FileFormat(ReaderWriterTest):
             self.assertEqual(msg.bitrate_switch, fd)
             self.assertEqual(msg.error_state_indicator, fd)
 
+    @parameterized.expand(
+        [
+            ("CAN_DataFrame", "STD_DTYPE"),
+            ("CAN_ErrorFrame", "ERR_DTYPE"),
+            ("CAN_RemoteFrame", "RTR_DTYPE"),
+        ]
+    )
+    def test_reader_skips_invalid_chunk(self, name, dtype_name):
+        """Valid frames after an entirely invalid chunk must still be read."""
+        from asammdf.blocks.v4_blocks import SourceInformation
+        from asammdf.blocks.v4_constants import FLAG_CG_BUS_EVENT
+
+        path = Path(self.test_file_name).with_suffix(".mf4")
+        self.addCleanup(path.unlink, missing_ok=True)
+        samples = mf4.np.zeros(5, dtype=getattr(mf4, dtype_name))
+        samples[f"{name}.ID"] = [10, 11, 12, 13, 14]
+        with asammdf.MDF(version="4.10") as mdf:
+            mdf.append(
+                asammdf.Signal(
+                    name=name,
+                    samples=samples,
+                    timestamps=mf4.np.arange(5, dtype=float),
+                    invalidation_bits=mf4.np.array([False, False, True, True, False]),
+                    source=SourceInformation(
+                        source_type=asammdf.Source.SOURCE_BUS,
+                        bus_type=asammdf.Source.BUS_TYPE_CAN,
+                    ),
+                )
+            )
+            mdf.groups[0].channel_group.flags |= FLAG_CG_BUS_EVENT
+            mdf.save(path, overwrite=True)
+
+        with patch.object(mf4.FrameIterator, "_chunk_size", 2):
+            with can.MF4Reader(path) as reader:
+                self.assertEqual([msg.arbitration_id for msg in reader], [10, 11, 14])
+
     def test_bus_channel_one_based_conversion(self):
         from asammdf.blocks.v4_blocks import SourceInformation
         from asammdf.blocks.v4_constants import FLAG_CG_BUS_EVENT

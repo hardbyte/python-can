@@ -1,0 +1,1 @@
+:class:`~can.MF4Reader` continues past chunks containing only invalid records and reuses field views within each chunk to read messages faster.

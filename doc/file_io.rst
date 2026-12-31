@@ -153,12 +153,11 @@ The data is stored in a compressed format which makes it compact.
     :show-inheritance:
     :members:
 
-The MDF format is very flexible regarding the internal structure and it is used to handle data from multiple sources, not just CAN bus logging.
-MDF4Writer will always create a fixed internal file structure where there will be three channel groups (for standard, error and remote frames). 
-Using this fixed file structure allows for a simple implementation of MDF4Writer and MF4Reader classes.
-Therefor MF4Reader can only replay files created with MF4Writer. 
-
-The following class can be used to read messages from MF4 file:
+``MF4Writer`` stores data, error and remote frames in separate channel groups.
+``MF4Reader`` reads compatible CAN bus event groups in chunks, reusing each
+chunk's fields across messages. A chunk containing only invalid records is
+skipped. The reader merges groups by their master time stamps even when
+individual messages carry an original time stamp.
 
 .. autoclass:: can.MF4Reader
     :show-inheritance:

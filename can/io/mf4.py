@@ -9,8 +9,9 @@ import abc
 import copy
 import heapq
 import logging
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from hashlib import md5
 from importlib import import_module
 from io import BufferedIOBase, BytesIO
@@ -407,6 +408,20 @@ class FrameIterator(abc.ABC):
 
         return data_raw
 
+    def _iter_chunks(
+        self,
+    ) -> Iterator[tuple["Signal", Callable[[str], "NDArray[Any]"]]]:
+        for offset in range(
+            0,
+            self._mdf.groups[self._group_index].channel_group.cycles_nr,
+            self._chunk_size,
+        ):
+            data = self._get_data(offset)
+            # asammdf filters invalid records. The next chunk may still have data.
+            if len(data):
+                # Each field lookup creates a NumPy view. Reuse it for this chunk only.
+                yield data, cache(data.__getitem__)
+
     def _get_times(self, data: "Signal") -> "NDArray[Any]":
         # Prefer the original time stamp from before time synchronization
         name = f"{self._name}.OriginalTime"
@@ -425,9 +440,9 @@ class MF4Reader(BinaryIOMessageReader):
 
     The MF4Reader only supports MF4 files with CAN bus logging.
 
-    The messages are sorted by the time stamps of the master channels. If a
-    bus event has an ``OriginalTime`` member, the timestamp of the message is
-    taken from it instead of the master channel.
+    The reader skips invalid records and merges messages in the order of the
+    master channel time stamps. If a bus event has an ``OriginalTime`` member,
+    the timestamp of the message is taken from it instead of the master channel.
     """
 
     # NOTE: Readout based on the bus logging code from asammdf GUI
@@ -438,49 +453,47 @@ class MF4Reader(BinaryIOMessageReader):
             super().__init__(mdf, group_index, start_timestamp, "CAN_DataFrame")
 
         def __iter__(self) -> Generator[tuple[float, Message], None, None]:
-            for current_offset in range(
-                0,
-                self._mdf.groups[self._group_index].channel_group.cycles_nr,
-                self._chunk_size,
-            ):
-                data = self._get_data(current_offset)
-                names = data.samples[0].dtype.names
+            for data, field in self._iter_chunks():
+                names = data.samples.dtype.names
                 times = self._get_times(data)
 
                 for i in range(len(data)):
-                    data_length = int(data["CAN_DataFrame.DataLength"][i])
+                    data_length = int(field("CAN_DataFrame.DataLength")[i])
 
                     kv: dict[str, Any] = {
                         "timestamp": float(times[i]) + self._start_timestamp,
-                        "arbitration_id": int(data["CAN_DataFrame.ID"][i]) & 0x1FFFFFFF,
+                        "arbitration_id": int(field("CAN_DataFrame.ID")[i])
+                        & 0x1FFFFFFF,
                         # A one-record slice also works with asammdf 9, which can
                         # return array members as records with a single field.
-                        "data": data["CAN_DataFrame.DataBytes"][i : i + 1].tobytes()[
+                        "data": field("CAN_DataFrame.DataBytes")[i : i + 1].tobytes()[
                             :data_length
                         ],
                     }
 
                     if "CAN_DataFrame.BusChannel" in names:
-                        bus_channel = int(data["CAN_DataFrame.BusChannel"][i])
+                        bus_channel = int(field("CAN_DataFrame.BusChannel")[i])
                         if bus_channel > 0:
                             kv["channel"] = bus_channel - 1
                     if "CAN_DataFrame.Dir" in names:
-                        if data["CAN_DataFrame.Dir"][i].dtype.kind == "S":
-                            kv["is_rx"] = data["CAN_DataFrame.Dir"][i] == b"Rx"
+                        if field("CAN_DataFrame.Dir")[i].dtype.kind == "S":
+                            kv["is_rx"] = field("CAN_DataFrame.Dir")[i] == b"Rx"
                         else:
-                            kv["is_rx"] = int(data["CAN_DataFrame.Dir"][i]) == 0
+                            kv["is_rx"] = int(field("CAN_DataFrame.Dir")[i]) == 0
                     if "CAN_DataFrame.IDE" in names:
-                        kv["is_extended_id"] = bool(data["CAN_DataFrame.IDE"][i])
+                        kv["is_extended_id"] = bool(field("CAN_DataFrame.IDE")[i])
                     else:
                         kv["is_extended_id"] = bool(
-                            int(data["CAN_DataFrame.ID"][i]) & CAN_MSG_EXT
+                            int(field("CAN_DataFrame.ID")[i]) & CAN_MSG_EXT
                         )
                     if "CAN_DataFrame.EDL" in names:
-                        kv["is_fd"] = bool(data["CAN_DataFrame.EDL"][i])
+                        kv["is_fd"] = bool(field("CAN_DataFrame.EDL")[i])
                     if "CAN_DataFrame.BRS" in names:
-                        kv["bitrate_switch"] = bool(data["CAN_DataFrame.BRS"][i])
+                        kv["bitrate_switch"] = bool(field("CAN_DataFrame.BRS")[i])
                     if "CAN_DataFrame.ESI" in names:
-                        kv["error_state_indicator"] = bool(data["CAN_DataFrame.ESI"][i])
+                        kv["error_state_indicator"] = bool(
+                            field("CAN_DataFrame.ESI")[i]
+                        )
 
                     yield float(data.timestamps[i]), Message(**kv)
 
@@ -490,13 +503,8 @@ class MF4Reader(BinaryIOMessageReader):
             super().__init__(mdf, group_index, start_timestamp, "CAN_ErrorFrame")
 
         def __iter__(self) -> Generator[tuple[float, Message], None, None]:
-            for current_offset in range(
-                0,
-                self._mdf.groups[self._group_index].channel_group.cycles_nr,
-                self._chunk_size,
-            ):
-                data = self._get_data(current_offset)
-                names = data.samples[0].dtype.names
+            for data, field in self._iter_chunks():
+                names = data.samples.dtype.names
                 times = self._get_times(data)
 
                 for i in range(len(data)):
@@ -506,41 +514,41 @@ class MF4Reader(BinaryIOMessageReader):
                     }
 
                     if "CAN_ErrorFrame.BusChannel" in names:
-                        bus_channel = int(data["CAN_ErrorFrame.BusChannel"][i])
+                        bus_channel = int(field("CAN_ErrorFrame.BusChannel")[i])
                         if bus_channel > 0:
                             kv["channel"] = bus_channel - 1
                     if "CAN_ErrorFrame.Dir" in names:
-                        if data["CAN_ErrorFrame.Dir"][i].dtype.kind == "S":
-                            kv["is_rx"] = data["CAN_ErrorFrame.Dir"][i] == b"Rx"
+                        if field("CAN_ErrorFrame.Dir")[i].dtype.kind == "S":
+                            kv["is_rx"] = field("CAN_ErrorFrame.Dir")[i] == b"Rx"
                         else:
-                            kv["is_rx"] = int(data["CAN_ErrorFrame.Dir"][i]) == 0
+                            kv["is_rx"] = int(field("CAN_ErrorFrame.Dir")[i]) == 0
                     if "CAN_ErrorFrame.ID" in names:
                         kv["arbitration_id"] = (
-                            int(data["CAN_ErrorFrame.ID"][i]) & 0x1FFFFFFF
+                            int(field("CAN_ErrorFrame.ID")[i]) & 0x1FFFFFFF
                         )
                     if "CAN_ErrorFrame.IDE" in names:
-                        kv["is_extended_id"] = bool(data["CAN_ErrorFrame.IDE"][i])
+                        kv["is_extended_id"] = bool(field("CAN_ErrorFrame.IDE")[i])
                     elif "CAN_ErrorFrame.ID" in names:
                         kv["is_extended_id"] = bool(
-                            int(data["CAN_ErrorFrame.ID"][i]) & CAN_MSG_EXT
+                            int(field("CAN_ErrorFrame.ID")[i]) & CAN_MSG_EXT
                         )
                     if "CAN_ErrorFrame.EDL" in names:
-                        kv["is_fd"] = bool(data["CAN_ErrorFrame.EDL"][i])
+                        kv["is_fd"] = bool(field("CAN_ErrorFrame.EDL")[i])
                     if "CAN_ErrorFrame.BRS" in names:
-                        kv["bitrate_switch"] = bool(data["CAN_ErrorFrame.BRS"][i])
+                        kv["bitrate_switch"] = bool(field("CAN_ErrorFrame.BRS")[i])
                     if "CAN_ErrorFrame.ESI" in names:
                         kv["error_state_indicator"] = bool(
-                            data["CAN_ErrorFrame.ESI"][i]
+                            field("CAN_ErrorFrame.ESI")[i]
                         )
                     if "CAN_ErrorFrame.RTR" in names:
-                        kv["is_remote_frame"] = bool(data["CAN_ErrorFrame.RTR"][i])
+                        kv["is_remote_frame"] = bool(field("CAN_ErrorFrame.RTR")[i])
                     if (
                         "CAN_ErrorFrame.DataLength" in names
                         and "CAN_ErrorFrame.DataBytes" in names
                     ):
-                        data_length = int(data["CAN_ErrorFrame.DataLength"][i])
+                        data_length = int(field("CAN_ErrorFrame.DataLength")[i])
                         # A one-record slice preserves packed scalar byte order.
-                        kv["data"] = data["CAN_ErrorFrame.DataBytes"][
+                        kv["data"] = field("CAN_ErrorFrame.DataBytes")[
                             i : i + 1
                         ].tobytes()[:data_length]
 
@@ -552,38 +560,33 @@ class MF4Reader(BinaryIOMessageReader):
             super().__init__(mdf, group_index, start_timestamp, "CAN_RemoteFrame")
 
         def __iter__(self) -> Generator[tuple[float, Message], None, None]:
-            for current_offset in range(
-                0,
-                self._mdf.groups[self._group_index].channel_group.cycles_nr,
-                self._chunk_size,
-            ):
-                data = self._get_data(current_offset)
-                names = data.samples[0].dtype.names
+            for data, field in self._iter_chunks():
+                names = data.samples.dtype.names
                 times = self._get_times(data)
 
                 for i in range(len(data)):
                     kv: dict[str, Any] = {
                         "timestamp": float(times[i]) + self._start_timestamp,
-                        "arbitration_id": int(data["CAN_RemoteFrame.ID"][i])
+                        "arbitration_id": int(field("CAN_RemoteFrame.ID")[i])
                         & 0x1FFFFFFF,
-                        "dlc": int(data["CAN_RemoteFrame.DLC"][i]),
+                        "dlc": int(field("CAN_RemoteFrame.DLC")[i]),
                         "is_remote_frame": True,
                     }
 
                     if "CAN_RemoteFrame.BusChannel" in names:
-                        bus_channel = int(data["CAN_RemoteFrame.BusChannel"][i])
+                        bus_channel = int(field("CAN_RemoteFrame.BusChannel")[i])
                         if bus_channel > 0:
                             kv["channel"] = bus_channel - 1
                     if "CAN_RemoteFrame.Dir" in names:
-                        if data["CAN_RemoteFrame.Dir"][i].dtype.kind == "S":
-                            kv["is_rx"] = data["CAN_RemoteFrame.Dir"][i] == b"Rx"
+                        if field("CAN_RemoteFrame.Dir")[i].dtype.kind == "S":
+                            kv["is_rx"] = field("CAN_RemoteFrame.Dir")[i] == b"Rx"
                         else:
-                            kv["is_rx"] = int(data["CAN_RemoteFrame.Dir"][i]) == 0
+                            kv["is_rx"] = int(field("CAN_RemoteFrame.Dir")[i]) == 0
                     if "CAN_RemoteFrame.IDE" in names:
-                        kv["is_extended_id"] = bool(data["CAN_RemoteFrame.IDE"][i])
+                        kv["is_extended_id"] = bool(field("CAN_RemoteFrame.IDE")[i])
                     else:
                         kv["is_extended_id"] = bool(
-                            int(data["CAN_RemoteFrame.ID"][i]) & CAN_MSG_EXT
+                            int(field("CAN_RemoteFrame.ID")[i]) & CAN_MSG_EXT
                         )
 
                     yield float(data.timestamps[i]), Message(**kv)
