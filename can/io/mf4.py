@@ -236,8 +236,10 @@ class MF4Writer(BinaryIOMessageWriter):
                 )
             )
             ide.name += "E"
-            # asammdf 9 lists the name of the ID member as a display name
-            ide.display_names = {}
+            # asammdf 9 lists the ID member as a display name. Channels in
+            # asammdf 6 only have the singular display_name slot.
+            if hasattr(ide, "display_names"):
+                ide.display_names = {}
             ide.byte_offset += 3
             ide.bit_offset = 7
             ide.bit_count = 1

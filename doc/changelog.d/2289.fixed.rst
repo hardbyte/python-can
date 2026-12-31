@@ -1,0 +1,1 @@
+:class:`~can.MF4Writer` can again create recordings with ``asammdf`` 6.
