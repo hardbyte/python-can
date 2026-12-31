@@ -2028,6 +2028,7 @@ class TestMF4FileFormat(ReaderWriterTest):
                     (id_ch.byte_offset + 3, 7, 1),
                 )
                 self.assertIn(f"{name}.IDE", mdf.get(name).samples.dtype.names)
+                self.assertNotIn(f"{name}.ID", getattr(ide_ch, "display_names", {}))
 
     @parameterized.expand(
         [
