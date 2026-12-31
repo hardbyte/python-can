@@ -154,9 +154,10 @@ The data is stored in a compressed format which makes it compact.
     :members:
 
 ``MF4Writer`` stores data, error and remote frames in separate channel groups.
-``MF4Reader`` reads compatible CAN bus event groups in chunks. A chunk containing
-only invalid records is skipped. The reader merges groups by their master
-time stamps even when individual messages carry an original time stamp.
+``MF4Reader`` reads compatible CAN bus event groups in chunks, reusing each
+chunk's fields across messages. A chunk containing only invalid records is
+skipped. The reader merges groups by their master time stamps even when
+individual messages carry an original time stamp.
 
 .. autoclass:: can.MF4Reader
     :show-inheritance:
