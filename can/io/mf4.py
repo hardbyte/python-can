@@ -407,6 +407,17 @@ class FrameIterator(abc.ABC):
 
         return data_raw
 
+    def _iter_chunks(self) -> Iterator["Signal"]:
+        for offset in range(
+            0,
+            self._mdf.groups[self._group_index].channel_group.cycles_nr,
+            self._chunk_size,
+        ):
+            data = self._get_data(offset)
+            # asammdf filters invalid records. The next chunk may still have data.
+            if len(data):
+                yield data
+
     def _get_times(self, data: "Signal") -> "NDArray[Any]":
         # Prefer the original time stamp from before time synchronization
         name = f"{self._name}.OriginalTime"
@@ -425,9 +436,9 @@ class MF4Reader(BinaryIOMessageReader):
 
     The MF4Reader only supports MF4 files with CAN bus logging.
 
-    The messages are sorted by the time stamps of the master channels. If a
-    bus event has an ``OriginalTime`` member, the timestamp of the message is
-    taken from it instead of the master channel.
+    The reader skips invalid records and merges messages in the order of the
+    master channel time stamps. If a bus event has an ``OriginalTime`` member,
+    the timestamp of the message is taken from it instead of the master channel.
     """
 
     # NOTE: Readout based on the bus logging code from asammdf GUI
@@ -438,13 +449,8 @@ class MF4Reader(BinaryIOMessageReader):
             super().__init__(mdf, group_index, start_timestamp, "CAN_DataFrame")
 
         def __iter__(self) -> Generator[tuple[float, Message], None, None]:
-            for current_offset in range(
-                0,
-                self._mdf.groups[self._group_index].channel_group.cycles_nr,
-                self._chunk_size,
-            ):
-                data = self._get_data(current_offset)
-                names = data.samples[0].dtype.names
+            for data in self._iter_chunks():
+                names = data.samples.dtype.names
                 times = self._get_times(data)
 
                 for i in range(len(data)):
@@ -490,13 +496,8 @@ class MF4Reader(BinaryIOMessageReader):
             super().__init__(mdf, group_index, start_timestamp, "CAN_ErrorFrame")
 
         def __iter__(self) -> Generator[tuple[float, Message], None, None]:
-            for current_offset in range(
-                0,
-                self._mdf.groups[self._group_index].channel_group.cycles_nr,
-                self._chunk_size,
-            ):
-                data = self._get_data(current_offset)
-                names = data.samples[0].dtype.names
+            for data in self._iter_chunks():
+                names = data.samples.dtype.names
                 times = self._get_times(data)
 
                 for i in range(len(data)):
@@ -552,13 +553,8 @@ class MF4Reader(BinaryIOMessageReader):
             super().__init__(mdf, group_index, start_timestamp, "CAN_RemoteFrame")
 
         def __iter__(self) -> Generator[tuple[float, Message], None, None]:
-            for current_offset in range(
-                0,
-                self._mdf.groups[self._group_index].channel_group.cycles_nr,
-                self._chunk_size,
-            ):
-                data = self._get_data(current_offset)
-                names = data.samples[0].dtype.names
+            for data in self._iter_chunks():
+                names = data.samples.dtype.names
                 times = self._get_times(data)
 
                 for i in range(len(data)):
