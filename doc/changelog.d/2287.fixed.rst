@@ -1,0 +1,2 @@
+Fixed ``Notifier`` stopping with ``RuntimeError: Set changed size during iteration`` when a listener
+is added or removed while it receives, on free-threaded Python builds.
