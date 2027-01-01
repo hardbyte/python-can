@@ -92,20 +92,20 @@ docs = [
     "furo",
 ]
 lint = [
-    "pylint==4.1.*",
+    "pylint==4.2.*",
     "ruff==0.17.*",
-    "black==26.10.*",
-    "mypy==2.4.*",
+    "black==26.12.*",
+    "mypy==2.5.*",
 ]
 test = [
     "pytest==9.2.*",
     "pytest-timeout==2.4.*",
-    "pytest-modern==0.7.*;platform_system!='Windows'",
+    "pytest-modern==0.8.*;platform_system!='Windows'",
     "coveralls==4.1.*",
     "pytest-cov==7.1.*",
-    "coverage==7.17.*",
+    "coverage==7.18.*",
     "hypothesis==6.*",
-    "hypothesis<6.171",
+    "hypothesis<6.179",
     "parameterized==0.9.*",
 ]
 dev = [
