@@ -150,3 +150,19 @@ def test_send_does_not_modify_message(gs_usb_device, msg):
     assert bytes(sent.data) == bytes(expected.data).ljust(8, b"\x00")
     assert sent.can_dlc == expected.dlc
     assert msg.equals(expected)
+
+
+def test_open_uses_device_clock_limits():
+    """A clock whose only exact timing needs a BRP above the ISO limit is solved."""
+    with (
+        patch("can.interfaces.gs_usb._find_gs_usb_devices", return_value=[MagicMock()]),
+        patch("can.interfaces.gs_usb.GsUsb") as gs_usb_class,
+    ):
+        device = gs_usb_class.return_value
+        device.device_capability.fclk_can = 170_000_000
+        bus = GsUsbBus(channel=0, bitrate=125_000)
+        timing = device.set_timing.call_args.kwargs
+        bit_time = 1 + timing["prop_seg"] + timing["phase_seg1"] + timing["phase_seg2"]
+        assert timing["brp"] > 32
+        assert 170_000_000 // (bit_time * timing["brp"]) == 125_000
+        bus.shutdown()
