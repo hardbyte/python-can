@@ -109,7 +109,9 @@ def detect_beacon(timeout_ms: int = 3100) -> list[can.typechecking.AutoDetectedC
                     for channel in det_devs
                 ]
 
-            except ET.ParseError:
+            except (ET.ParseError, KeyError, ValueError):
+                # not UTF-8, not XML, a <Bus> without a name or a URL with an
+                # invalid port: ignore the datagram and keep listening
                 log.debug("Unexpected message received over UDP")
                 continue
 
